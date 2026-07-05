@@ -1,0 +1,1843 @@
+import { useState, useMemo, useEffect } from "react";
+import * as XLSX from "xlsx";
+
+/* ─── CONSTANTS ─────────────────────────────────────────────────────────── */
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const SHORT  = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+// Expanded categories — food-focused
+const CATS = [
+  "🛒 Groceries","🥦 Vegetables","🍗 Chicken","🐟 Fish","🥚 Eggs",
+  "🍚 Rice / Grains","🫘 Dal / Pulses","🧅 Onion / Potato",
+  "🥛 Dairy","🔥 Gas / Fuel","🧹 Cleaning","⚡ Electricity",
+  "🍳 Cooking Oil","🧂 Spices","🧴 Daily Needs","🍽️ Utensils","📦 Other"
+];
+const CCOL = {
+  "🛒 Groceries":"#f59e0b","🥦 Vegetables":"#10b981","🍗 Chicken":"#ef4444",
+  "🐟 Fish":"#3b82f6","🥚 Eggs":"#f97316","🍚 Rice / Grains":"#eab308",
+  "🫘 Dal / Pulses":"#a855f7","🧅 Onion / Potato":"#84cc16","🥛 Dairy":"#f97316",
+  "🔥 Gas / Fuel":"#ef4444","🧹 Cleaning":"#06b6d4","⚡ Electricity":"#3b82f6",
+  "🍳 Cooking Oil":"#eab308","🧂 Spices":"#a855f7","🧴 Daily Needs":"#ec4899",
+  "🍽️ Utensils":"#ec4899","📦 Other":"#6b7280"
+};
+
+const ADMIN_PIN = "1234";
+const STORE_KEY = "messos_v3";
+const now = new Date();
+const CY = now.getFullYear();
+const CM = now.getMonth() + 1;
+
+const INIT_MEMBERS = [
+  {id:"m1",name:"Surendra",  phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m2",name:"Venkat",    phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m3",name:"Ajay Sir",  phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m4",name:"Ankur",     phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m5",name:"Saipayan",  phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m6",name:"Zaki Sir",  phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m7",name:"Firoz",     phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m8",name:"Vasanth Sir",phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m9",name:"Ashwin Sir",phone:"",joinedYear:CY,joinedMonth:CM},
+  {id:"m10",name:"Muthu Sir",phone:"",joinedYear:CY,joinedMonth:CM},
+];
+
+const uid = () => Math.random().toString(36).slice(2,10);
+const avatarBg = n => ["#f59e0b","#10b981","#3b82f6","#8b5cf6","#ef4444","#f97316","#06b6d4","#ec4899","#a855f7","#eab308"][(n||"A").charCodeAt(0)%10];
+const initials = n => (n||"?").split(" ").map(x=>x[0]).join("").slice(0,2).toUpperCase();
+const fmtN = n => Number(n||0).toLocaleString("en-IN");
+const Rs = n => `₹${fmtN(n)}`;
+
+// Is member active in a given year/month?
+// Backward compatible: members without joinedYear are always treated as active
+function isMemberActive(m, year, month) {
+  const joined = !m.joinedYear || m.joinedYear < year || (m.joinedYear === year && m.joinedMonth <= month);
+  const notLeft = !m.leftYear || m.leftYear > year || (m.leftYear === year && m.leftMonth > month);
+  return joined && notLeft;
+}
+
+/* ─── STORAGE ────────────────────────────────────────────────────────────── */
+async function loadStorage() {
+  try { const r = await window.storage.get(STORE_KEY); if (r?.value) return JSON.parse(r.value); } catch(_) {}
+  return null;
+}
+async function saveStorage(data) {
+  try { await window.storage.set(STORE_KEY, JSON.stringify(data)); } catch(_) {}
+}
+
+/* ─── GLOBAL CSS ─────────────────────────────────────────────────────────── */
+const globalCSS = `
+  @import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800;900&family=DM+Sans:wght@400;500;600;700&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:#080b12;color:#e2e8f0;font-family:'DM Sans',sans-serif;}
+  ::-webkit-scrollbar{width:4px;height:4px;}
+  ::-webkit-scrollbar-track{background:#0f1420;}
+  ::-webkit-scrollbar-thumb{background:#1e2a45;border-radius:4px;}
+  select,input{font-family:'DM Sans',sans-serif;}
+  select option{background:#0f1420;}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  @keyframes slideUp{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-4px)}40%,80%{transform:translateX(4px)}}
+  .card-hover:hover{transform:translateY(-2px);box-shadow:0 12px 40px rgba(0,0,0,0.4)!important;}
+  .card-hover{transition:transform 0.2s,box-shadow 0.2s;}
+  .tab-btn:hover{color:#f59e0b!important;}
+  .row-hover:hover{background:rgba(255,255,255,0.03)!important;}
+  .btn-hover:hover{filter:brightness(1.1);}
+  .btn-hover:active{transform:scale(0.97);}
+`;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   ROOT APP
+══════════════════════════════════════════════════════════════════════════════ */
+export default function MessOS() {
+  const [ready,      setReady]      = useState(false);
+  const [isAdmin,    setIsAdmin]    = useState(false);
+  const [tab,        setTab]        = useState("dashboard");
+  const [month,      setMonth]      = useState(CM);
+  const [year,       setYear]       = useState(CY);
+  const [modal,      setModal]      = useState(null);
+  const [form,       setForm]       = useState({});
+  const [toast,      setToast]      = useState(null);
+  const [confirm,    setConfirm]    = useState(null);
+  const [confirmTxt, setConfirmTxt] = useState("");
+  const [pinInput,   setPinInput]   = useState("");
+  const [pinError,   setPinError]   = useState(false);
+  const [showPin,    setShowPin]    = useState(false);
+
+  // Core data
+  const [members,    setMembers]    = useState(INIT_MEMBERS);
+  const [expenses,   setExpenses]   = useState([]);
+  const [fundTxns,   setFundTxns]   = useState([]);
+  const [advances,   setAdvances]   = useState([]);
+  const [attendance, setAttendance] = useState({});
+  // attDate always defaults to 1st of the selected month, and updates when month/year changes
+  const [attDate, setAttDate] = useState(() => {
+    const d = new Date(now.getFullYear(), now.getMonth(), 1);
+    return d.toISOString().slice(0,10);
+  });
+
+  // When month or year changes, reset attDate to 1st of that month
+  useEffect(() => {
+    const d = new Date(year, month-1, 1);
+    setAttDate(d.toISOString().slice(0,10));
+  }, [month, year]);
+  const [newMember,  setNewMember]  = useState("");
+  const [newPhone,   setNewPhone]   = useState("");
+  const [editId,     setEditId]     = useState(null);
+  const [copiedId,   setCopiedId]   = useState(null);
+  const [monthNotes, setMonthNotes] = useState({});      // { "YYYY-M": "text" }
+  const [pettyLog,   setPettyLog]   = useState([]);      // manager petty cash
+  const [closedMonths,setClosedMonths]=useState({});     // { "YYYY-M": true }
+  const [pendingReq, setPendingReq] = useState([]);      // expense approval queue
+  const [fundAlert,  setFundAlert]  = useState(500);     // low fund threshold
+  const [histMember, setHistMember] = useState(null);    // member history modal
+
+  /* Load from storage */
+  useEffect(() => {
+    loadStorage().then(saved => {
+      if (saved) {
+        if (saved.members)      setMembers(saved.members);
+        if (saved.expenses)     setExpenses(saved.expenses);
+        if (saved.fundTxns)     setFundTxns(saved.fundTxns);
+        if (saved.advances)     setAdvances(saved.advances);
+        if (saved.attendance)   setAttendance(saved.attendance);
+        if (saved.monthNotes)   setMonthNotes(saved.monthNotes);
+        if (saved.pettyLog)     setPettyLog(saved.pettyLog);
+        if (saved.closedMonths) setClosedMonths(saved.closedMonths);
+        if (saved.pendingReq)   setPendingReq(saved.pendingReq);
+        if (saved.fundAlert!==undefined) setFundAlert(saved.fundAlert);
+      }
+      setReady(true);
+    });
+  }, []);
+
+  /* Auto-save */
+  useEffect(() => {
+    if (!ready) return;
+    saveStorage({ members, expenses, fundTxns, advances, attendance, monthNotes, pettyLog, closedMonths, pendingReq, fundAlert });
+  }, [ready, members, expenses, fundTxns, advances, attendance, monthNotes, pettyLog, closedMonths, pendingReq, fundAlert]);
+
+  const monthKey = `${year}-${month}`;
+  const isLocked = !!closedMonths[monthKey];
+
+  const showToast = (msg, type="success") => { setToast({msg,type}); setTimeout(() => setToast(null), 3000); };
+  const closeModal = () => { setModal(null); setForm({}); };
+
+  /* ── Active members for this month (month-aware filtering) ── */
+  const activeMembers = useMemo(() =>
+    members.filter(m => isMemberActive(m, year, month)),
+    [members, year, month]
+  );
+
+  /* ── Month filter ── */
+  const monthExp = useMemo(() => expenses.filter(e => {
+    const d = new Date(e.date); return d.getMonth()+1 === month && d.getFullYear() === year;
+  }), [expenses, month, year]);
+
+  const monthFund = useMemo(() => fundTxns.filter(t => {
+    const d = new Date(t.date); return d.getMonth()+1 === month && d.getFullYear() === year;
+  }), [fundTxns, month, year]);
+
+  /* ── Fund ── */
+  const totalFundIn  = fundTxns.reduce((s,t) => s+t.amount, 0);
+  const fundUsed     = expenses.filter(e => e.source==="fund").reduce((s,e) => s+e.amount, 0);
+  const fundBalance  = totalFundIn - fundUsed;
+  const totalBill    = monthExp.reduce((s,e) => s+e.amount, 0);
+
+  /* ── Attendance ── */
+  const monthDays = useMemo(() => {
+    const days = []; const d = new Date(year, month-1, 1);
+    while (d.getMonth() === month-1) { days.push(d.toISOString().slice(0,10)); d.setDate(d.getDate()+1); }
+    return days;
+  }, [month, year]);
+
+  // Meal counts use activeMembers only
+  const mealCounts = useMemo(() => activeMembers.map(m => ({
+    ...m,
+    meals: monthDays.filter(d => attendance[d]?.[m.id] === true).length
+  })), [activeMembers, monthDays, attendance]);
+
+  const totalMeals = mealCounts.reduce((s,m) => s+m.meals, 0);
+
+  /* ── Consecutive absent detection ── */
+  const absentFlags = useMemo(() => {
+    const flags = {};
+    activeMembers.forEach(m => {
+      let streak = 0; let maxStreak = 0;
+      monthDays.forEach(d => {
+        const val = attendance[d]?.[m.id];
+        if (val === false) { streak++; maxStreak = Math.max(maxStreak, streak); }
+        else if (val === true) { streak = 0; }
+      });
+      if (maxStreak >= 5) flags[m.id] = maxStreak;
+    });
+    return flags;
+  }, [activeMembers, monthDays, attendance]);
+
+  /* ── Weekly spending breakdown ── */
+  const weeklySpend = useMemo(() => {
+    const weeks = [0,0,0,0,0];
+    monthExp.forEach(e => {
+      const day = parseInt(e.date.slice(8));
+      const wi = Math.min(Math.floor((day-1)/7), 4);
+      weeks[wi] += e.amount;
+    });
+    return weeks.slice(0, Math.ceil(monthDays.length/7));
+  }, [monthExp, monthDays]);
+  const perMeal    = totalMeals > 0 ? totalBill / totalMeals : 0;
+
+  /* ── Month-scoped advances: only THIS month's advances count for this month's settlement ── */
+  const monthAdv = useMemo(() => advances.filter(a => {
+    if (!a.date) return false;
+    const d = new Date(a.date);
+    return d.getMonth()+1 === month && d.getFullYear() === year;
+  }), [advances, month, year]);
+
+  /* ── Settlement ── */
+  const settlement = useMemo(() => mealCounts.map(m => {
+    const due        = m.meals * perMeal;
+    const directPaid = monthExp.filter(e => e.paidBy===m.id && e.source==="member").reduce((s,e) => s+e.amount, 0);
+    // Only THIS month's unsettled advances — previous months are already closed
+    const advCredit  = monthAdv.filter(a => a.memberId===m.id && !a.settled).reduce((s,a) => s+a.amount, 0);
+    const fundDepo   = monthFund.filter(t => t.memberId===m.id).reduce((s,t) => s+t.amount, 0);
+    const totalPaid  = directPaid + advCredit + fundDepo;
+    const balance    = totalPaid - due;
+    return {...m, due, directPaid, advCredit, fundDepo, totalPaid, balance};
+  }), [mealCounts, perMeal, monthExp, monthAdv, monthFund]);
+
+  const sCheck = useMemo(() => {
+    const gets = settlement.filter(m => m.balance >= 0).reduce((s,m) => s+m.balance, 0);
+    const pays = settlement.filter(m => m.balance < 0).reduce((s,m) => s+Math.abs(m.balance), 0);
+    return {gets, pays, diff: Math.abs(gets-pays), ok: Math.abs(gets-pays) < 1};
+  }, [settlement]);
+
+  const catTotals = useMemo(() => {
+    const t = {}; monthExp.forEach(e => { t[e.category] = (t[e.category]||0)+e.amount; });
+    return Object.entries(t).sort((a,b) => b[1]-a[1]);
+  }, [monthExp]);
+
+  /* ─── WHATSAPP MESSAGE GENERATOR ─── */
+  const generateMsg = (m) => {
+    const s = settlement.find(x => x.id===m.id) || {};
+    const balance = s.balance || 0;
+    const meals   = s.meals || 0;
+    const due     = s.due || 0;
+    const paid    = s.totalPaid || 0;
+
+    const status = balance >= 0
+      ? `✅ *You will GET BACK ${Rs(Math.abs(balance).toFixed(0))}*`
+      : `🔴 *You OWE ${Rs(Math.abs(balance).toFixed(0))} to manager*`;
+
+    return `🍽️ *MessOS — ${MONTHS[month-1]} ${year}*\n\nHi ${m.name}! 👋\n\n📊 *Your Mess Summary:*\n• Meals attended: ${meals} days\n• Your bill: ${Rs(due.toFixed(0))}\n• Fund deposited: ${Rs(s.fundDepo?.toFixed(0)||0)}\n• Direct purchases: ${Rs(s.directPaid?.toFixed(0)||0)}\n• Advance credit: ${Rs(s.advCredit?.toFixed(0)||0)}\n• Total paid: ${Rs(paid.toFixed(0))}\n\n${status}\n\n💰 Per meal rate: ${Rs(perMeal.toFixed(2))}\n🏦 Mess fund balance: ${Rs(fundBalance)}\n\n_For queries, contact the mess manager._\n— MessOS Mess Management`;
+  };
+
+  const generateDueMsg = (m) => {
+    const s = settlement.find(x => x.id===m.id) || {};
+    const balance = s.balance || 0;
+    if (balance >= 0) return null;
+    return `⚠️ *Mess Due Alert — ${MONTHS[month-1]} ${year}*\n\nHi ${m.name},\n\nYour mess account shows an outstanding amount:\n\n• Meals: ${s.meals||0} days × ${Rs(perMeal.toFixed(2))} = ${Rs((s.due||0).toFixed(0))}\n• Total Paid: ${Rs((s.totalPaid||0).toFixed(0))}\n• *Outstanding: ${Rs(Math.abs(balance).toFixed(0))}* 🔴\n\nKindly pay *${Rs(Math.abs(balance).toFixed(0))}* to the manager at the earliest.\n\nThank you!\n— MessOS Mess Management`;
+  };
+
+  const copyMsg = (text, id) => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedId(id); setTimeout(() => setCopiedId(null), 2000);
+      showToast("✅ Message copied!");
+    });
+  };
+
+  const openWhatsApp = (phone, text) => {
+    const encoded = encodeURIComponent(text);
+    const url = phone
+      ? `https://wa.me/91${phone.replace(/\D/g,"")}?text=${encoded}`
+      : `https://wa.me/?text=${encoded}`;
+    window.open(url, "_blank");
+  };
+
+  /* ─────────────────── ADMIN ACTIONS ─────────────────────── */
+  const addExpense = () => {
+    if (isLocked) return showToast(`${MONTHS[month-1]} ${year} is closed — reopen to edit`,"error");
+    if (!form.date||!form.category||!form.amount||!form.desc) return showToast("Fill all fields","error");
+    const amt = parseFloat(form.amount);
+    if (form.source==="fund" && amt>fundBalance) return showToast(`Only ${Rs(fundBalance)} in fund`,"error");
+    setExpenses(p => [...p, {
+      id:uid(), date:form.date, category:form.category, desc:form.desc,
+      amount:amt, source:form.source||"fund",
+      paidBy: form.paidBy||null,
+      paidByName: form.paidBy ? members.find(m=>m.id===form.paidBy)?.name : "Manager",
+    }]);
+    showToast("✅ Expense added!"); closeModal();
+  };
+
+  const deleteExpense = id => askConfirm("delete-one","Delete this expense?",() => {
+    setExpenses(p => p.filter(e => e.id!==id)); showToast("Expense deleted","error");
+  });
+
+  const addFund = () => {
+    if (!form.memberId||!form.amount) return showToast("Fill all fields","error");
+    const m = members.find(x => x.id===form.memberId);
+    setFundTxns(p => [...p, {id:uid(), memberId:m.id, memberName:m.name, amount:parseFloat(form.amount), date:now.toISOString().slice(0,10), note:form.note||"Deposit"}]);
+    showToast(`✅ ${Rs(form.amount)} added from ${m.name}`); closeModal();
+  };
+  const deleteFund = id => askConfirm("delete-one","Delete this deposit?",() => {
+    setFundTxns(p => p.filter(t => t.id!==id)); showToast("Deposit deleted","error");
+  });
+
+  const addAdvance = () => {
+    if (!form.memberId||!form.amount) return showToast("Fill all fields","error");
+    const m = members.find(x => x.id===form.memberId);
+    setAdvances(p => [...p, {id:uid(), memberId:m.id, memberName:m.name, amount:parseFloat(form.amount), date:now.toISOString().slice(0,10), note:form.note||"Purchase", settled:false}]);
+    showToast("✅ Advance recorded!"); closeModal();
+  };
+  const settleAdv = id => askConfirm("delete-one","Mark this advance as settled?",() => {
+    setAdvances(p => p.map(a => a.id===id ? {...a,settled:true} : a)); showToast("✅ Settled!");
+  }, false);
+  const deleteAdv = id => askConfirm("delete-one","Delete this advance?",() => {
+    setAdvances(p => p.filter(a => a.id!==id)); showToast("Advance deleted","error");
+  });
+
+  /* ── Member add: sets joinedMonth/joinedYear to CURRENT selected month ── */
+  const addMember = () => {
+    if (!newMember.trim()) return;
+    setMembers(p => [...p, {
+      id:uid(), name:newMember.trim(), phone:newPhone.trim(),
+      joinedYear:year, joinedMonth:month  // joins in the currently selected month
+    }]);
+    setNewMember(""); setNewPhone("");
+    showToast("✅ Member added! Active from " + SHORT[month-1] + " " + year);
+  };
+
+  const renameMember = (id, name) => {
+    setMembers(p => p.map(m => m.id===id ? {...m,name} : m));
+    setEditId(null); showToast("✅ Renamed!");
+  };
+
+  const updatePhone = (id, phone) => {
+    setMembers(p => p.map(m => m.id===id ? {...m,phone} : m));
+    showToast("✅ Phone updated!");
+  };
+
+  /* ── Remove member: soft-delete with leftYear/leftMonth = current viewed month ── */
+  /* They disappear from this month onwards, stay in all previous months ── */
+  const removeMember = id => {
+    askConfirmFull("typed", `Remove this member from ${SHORT[month-1]} ${year} onwards?`,
+      () => {
+        setMembers(p => p.map(m => m.id===id ? {...m, leftYear:year, leftMonth:month} : m));
+        showToast("Member removed from this month onwards","error");
+      }, true, {keyword:"REMOVE MEMBER",
+        sub:`They will stay in all months before ${SHORT[month-1]} ${year}. Their historical data is preserved.`}
+    );
+  };
+
+  /* ── Permanent delete (from danger zone only) ── */
+  const hardDeleteMember = id => {
+    setMembers(p => p.filter(m => m.id!==id));
+  };
+
+  const toggleAtt = (date, memberId) => {
+    setAttendance(prev => {
+      const day = prev[date]||{};
+      return {...prev, [date]: {...day, [memberId]: !day[memberId]}};
+    });
+  };
+  const markAll = (date, val) => {
+    setAttendance(prev => {
+      const day = {};
+      // Only mark active members for this date's month
+      const dateMonth = new Date(date).getMonth()+1;
+      const dateYear  = new Date(date).getFullYear();
+      members.filter(m => isMemberActive(m, dateYear, dateMonth)).forEach(m => { day[m.id] = val; });
+      return {...prev, [date]: day};
+    });
+  };
+
+  /* ─── CONFIRM SYSTEM ─── */
+  const askConfirm = (type, label, action, danger=true) => {
+    setConfirm({type, label, action, danger}); setConfirmTxt("");
+  };
+  const askConfirmFull = (type, label, action, danger=true, opts={}) => {
+    setConfirm({type, label, action, danger, keyword:opts.keyword, sub:opts.sub}); setConfirmTxt("");
+  };
+  const needsTyping   = confirm?.keyword;
+  const confirmReady  = !needsTyping || confirmTxt.trim().toUpperCase()===confirm?.keyword;
+  const runConfirm    = () => {
+    if (!confirmReady) return;
+    confirm.action(); setConfirm(null); setConfirmTxt("");
+  };
+
+  /* ── Month close/reopen ── */
+  const closeMonth = () => {
+    askConfirmFull("typed", `Close ${MONTHS[month-1]} ${year}? No edits allowed after closing.`,
+      () => { setClosedMonths(p => ({...p,[monthKey]:true})); showToast(`✅ ${MONTHS[month-1]} ${year} closed!`); exportExcel(); },
+      true, {keyword:"CLOSE MONTH", sub:"This will also auto-download the Excel backup."}
+    );
+  };
+  const reopenMonth = () => {
+    setClosedMonths(p => { const n={...p}; delete n[monthKey]; return n; });
+    showToast(`${MONTHS[month-1]} ${year} reopened for editing`);
+  };
+
+  /* ── Petty cash ── */
+  const addPetty = () => {
+    if (!form.amount || !form.desc) return showToast("Fill amount and description","error");
+    setPettyLog(p => [...p, {id:uid(), date:now.toISOString().slice(0,10), month, year, amount:parseFloat(form.amount), desc:form.desc, type:form.pettyType||"expense"}]);
+    showToast("✅ Petty cash logged!"); closeModal();
+  };
+
+  /* ── Bulk WhatsApp ── */
+  const bulkWhatsApp = () => {
+    const lines = activeMembers.map(m => {
+      const s = settlement.find(x=>x.id===m.id)||{};
+      const bal = s.balance||0;
+      return `• ${m.name}: ${bal>=0?`Gets back ${Rs(Math.abs(bal).toFixed(0))}`:`Owes ${Rs(Math.abs(bal).toFixed(0))}`}`;
+    }).join("\n");
+    const msg = `🍽️ *MessOS — ${MONTHS[month-1]} ${year}*\n\n📊 *Monthly Settlement Summary*\n\n${lines}\n\n💰 Per meal: ${Rs(perMeal.toFixed(2))} · Total bill: ${Rs(totalBill)}\n\n_Contact manager for queries_\n— MessOS by Ankur Hazra`;
+    navigator.clipboard.writeText(msg).then(() => showToast("✅ Bulk message copied! Paste in WhatsApp group."));
+  };
+
+  /* ── Expense approval ── */
+  const submitExpenseRequest = () => {
+    if (!form.amount || !form.desc || !form.category) return showToast("Fill all fields","error");
+    setPendingReq(p => [...p, {id:uid(), date:now.toISOString().slice(0,10), category:form.category, desc:form.desc, amount:parseFloat(form.amount), submittedBy:form.submittedBy||"Member", status:"pending"}]);
+    showToast("✅ Request submitted! Manager will approve."); closeModal();
+  };
+  const approveReq = (req) => {
+    setExpenses(p => [...p, {id:uid(), date:req.date, category:req.category, desc:req.desc, amount:req.amount, source:"member", paidBy:null, paidByName:req.submittedBy}]);
+    setPendingReq(p => p.map(r => r.id===req.id ? {...r,status:"approved"} : r));
+    showToast(`✅ Approved: ${req.desc}`);
+  };
+  const rejectReq = (id) => {
+    setPendingReq(p => p.map(r => r.id===id ? {...r,status:"rejected"} : r));
+    showToast("Request rejected","error");
+  };
+
+  /* ─── RESET ACTIONS ─── */
+  const resetExpenses   = () => askConfirmFull("typed","Reset ALL expenses this month?",()=>{
+    setExpenses(p=>p.filter(e=>{ const d=new Date(e.date); return !(d.getMonth()+1===month&&d.getFullYear()===year); }));
+    showToast("All expenses cleared","error");
+  },true,{keyword:"RESET EXPENSES"});
+
+  const resetFund       = () => askConfirmFull("typed","Clear ALL mess fund deposits? Balance → ₹0",()=>{
+    setFundTxns([]); showToast("Fund cleared","error");
+  },true,{keyword:"RESET FUND"});
+
+  const resetAdvances   = () => askConfirmFull("typed","Clear ALL advances (pending + settled)?",()=>{
+    setAdvances([]); showToast("Advances cleared","error");
+  },true,{keyword:"RESET ADVANCES"});
+
+  const resetAttendance = () => askConfirmFull("typed","Clear ALL attendance for this month?",()=>{
+    const newAtt={...attendance}; monthDays.forEach(d=>{ delete newAtt[d]; });
+    setAttendance(newAtt); showToast("Attendance cleared","error");
+  },true,{keyword:"RESET ATTENDANCE"});
+
+  const resetEverything = () => askConfirmFull("typed","⚠️ DELETE EVERYTHING — fresh start",()=>{
+    setMembers(INIT_MEMBERS); setExpenses([]); setFundTxns([]); setAdvances([]); setAttendance({});
+    showToast("Everything reset to factory state","error");
+  },true,{keyword:"DELETE EVERYTHING"});
+
+  /* ─── EXCEL EXPORT ─── */
+  const exportExcel = () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["#","Name","Phone","Joined","Status"],...members.map((m,i)=>[i+1,m.name,m.phone||"",`${SHORT[(m.joinedMonth||1)-1]} ${m.joinedYear||""}`,m.leftYear?`Left ${SHORT[(m.leftMonth||1)-1]} ${m.leftYear}`:"Active"])]),"Members");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Date","Category","Desc","Source","Paid By","₹"],...expenses.map(e=>[e.date,e.category,e.desc,e.source==="fund"?"Mess Fund":"Member",e.paidByName,e.amount])]),"Expenses");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Date","Member","Note","₹"],...fundTxns.map(t=>[t.date,t.memberName,t.note,t.amount]),[],...[["Total In",totalFundIn],["Used",fundUsed],["Balance",fundBalance]]]),"Mess Fund");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["Date","Member","Note","₹","Status"],...advances.map(a=>[a.date,a.memberName,a.note,a.amount,a.settled?"Settled":"Pending"])]),"Advances");
+    const attH = ["Member",...monthDays.map(d=>d.slice(5)),"Meals"];
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([attH,...activeMembers.map(m=>[m.name,...monthDays.map(d=>attendance[d]?.[m.id]===true?"P":attendance[d]?.[m.id]===false?"A":""),mealCounts.find(x=>x.id===m.id)?.meals||0])]),"Attendance");
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([["#","Member","Meals","Due","Fund","Direct","Adv","Paid","Balance","Status"],...settlement.map((m,i)=>[i+1,m.name,m.meals,m.due.toFixed(0),m.fundDepo.toFixed(0),m.directPaid.toFixed(0),m.advCredit.toFixed(0),m.totalPaid.toFixed(0),m.balance.toFixed(0),m.balance>=0?`Gets ₹${Math.abs(m.balance).toFixed(0)}`:`Pays ₹${Math.abs(m.balance).toFixed(0)}`])]),"Settlement");
+    XLSX.writeFile(wb,`MessOS_${SHORT[month-1]}_${year}.xlsx`);
+    showToast("✅ Excel downloaded!");
+  };
+
+  const exportJSON = () => {
+    const blob = new Blob([JSON.stringify({members,expenses,fundTxns,advances,attendance},null,2)],{type:"application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `MessOS_${SHORT[month-1]}_${year}.json`; a.click();
+    showToast("✅ JSON exported!");
+  };
+
+  const importJSON = (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => { try {
+      const d = JSON.parse(ev.target.result);
+      askConfirmFull("typed","Import will REPLACE all current data.",()=>{
+        if(d.members)    setMembers(d.members);
+        if(d.expenses)   setExpenses(d.expenses);
+        if(d.fundTxns)   setFundTxns(d.fundTxns);
+        if(d.advances)   setAdvances(d.advances);
+        if(d.attendance) setAttendance(d.attendance);
+        showToast("✅ Data imported!");
+      },true,{keyword:"IMPORT"});
+    } catch(_) { showToast("Invalid JSON file","error"); }};
+    reader.readAsText(file);
+  };
+
+  /* ─── ADMIN PIN ─── */
+  const tryPin = () => {
+    if (pinInput===ADMIN_PIN) { setIsAdmin(true); setShowPin(false); setPinInput(""); setPinError(false); showToast("✅ Admin mode unlocked!"); }
+    else { setPinError(true); setTimeout(()=>setPinError(false),1200); }
+  };
+
+  /* ─── TABS ─── */
+  const TABS = [
+    {id:"dashboard", icon:"⬡", label:"Dashboard"},
+    {id:"expenses",  icon:"₹", label:"Expenses"},
+    {id:"fund",      icon:"🏦", label:"Mess Fund"},
+    {id:"attendance",icon:"📅", label:"Attendance"},
+    {id:"members",   icon:"◎", label:"Members"},
+    {id:"advances",  icon:"⟳", label:"Advances"},
+    {id:"settlement",icon:"✓", label:"Settlement"},
+    {id:"notify",    icon:"📱", label:"Notify"},
+    ...(isAdmin ? [{id:"backup",icon:"💾",label:"Backup"},{id:"danger",icon:"⚠️",label:"Danger"}] : []),
+  ];
+
+  if (!ready) return (
+    <>
+      <style>{globalCSS}</style>
+      <div style={{minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",background:"#080b12",gap:16}}>
+        <div style={{fontSize:48}}>🍽️</div>
+        <div style={{color:"#f59e0b",fontFamily:"'Sora',sans-serif",fontWeight:800,fontSize:20}}>Loading MessOS…</div>
+        <div style={{width:36,height:36,borderRadius:"50%",border:"3px solid #1e2a45",borderTop:"3px solid #f59e0b",animation:"spin 0.8s linear infinite"}}/>
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      <style>{globalCSS}</style>
+      <div style={S.root}>
+        <div style={S.bg}/>
+        <div style={S.glow1}/><div style={S.glow2}/><div style={S.glow3}/>
+
+        {/* ── HEADER ── */}
+        <header style={S.header}>
+          <div style={S.hInner}>
+            <div style={S.brand}>
+              <div style={S.brandIconWrap}><span style={{fontSize:22}}>🍽️</span></div>
+              <div>
+                <div style={S.brandName}>MessOS</div>
+                <div style={S.brandSub}>{activeMembers.length} active · {MONTHS[month-1]} {year}</div>
+              </div>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
+              <div style={{...S.pill,borderColor:fundBalance>=0?"#10b98140":"#ef444440"}}>
+                <span>🏦</span>
+                <span style={{fontSize:11,color:"#64748b"}}>Fund</span>
+                <span style={{fontWeight:800,color:fundBalance>=0?"#10b981":"#ef4444"}}>{Rs(Math.abs(fundBalance))}{fundBalance<0?" ⚠️":""}</span>
+              </div>
+              <select style={S.sel} value={month} onChange={e=>setMonth(parseInt(e.target.value))}>
+                {MONTHS.map((m,i)=><option key={i} value={i+1}>{m}</option>)}
+              </select>
+              <select style={S.sel} value={year} onChange={e=>setYear(parseInt(e.target.value))}>
+                {[2024,2025,2026].map(y=><option key={y} value={y}>{y}</option>)}
+              </select>
+              {isAdmin
+                ? <button onClick={()=>{setIsAdmin(false);setTab("dashboard");showToast("Switched to member view");}} style={S.roleBtn}>👤 Member View</button>
+                : <button onClick={()=>setShowPin(true)} style={{...S.roleBtn,background:"linear-gradient(135deg,#f59e0b22,#f9731622)",borderColor:"#f59e0b40",color:"#f59e0b"}}>🔐 Admin</button>}
+            </div>
+          </div>
+          {!isAdmin && <div style={S.viewBanner}>👁️ View Only — members can see all data but cannot make changes</div>}
+        </header>
+
+        {/* ── NAV ── */}
+        <nav style={S.nav}>
+          <div style={S.navInner}>
+            {TABS.map(t=>(
+              <button key={t.id} className="tab-btn" onClick={()=>setTab(t.id)}
+                style={{...S.navBtn,...(tab===t.id?S.navActive:{})}}>
+                <span>{t.icon}</span><span style={S.navLabel}>{t.label}</span>
+                {tab===t.id && <div style={S.navLine}/>}
+              </button>
+            ))}
+          </div>
+        </nav>
+
+        <main style={S.main}>
+
+          {/* ── Locked month banner ── */}
+        {isLocked && (
+          <div style={{background:"rgba(245,158,11,0.1)",border:"1px solid rgba(245,158,11,0.3)",borderRadius:12,padding:"10px 16px",marginBottom:14,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
+            <div style={{fontSize:13,color:"#f59e0b",fontWeight:700}}>🔒 {MONTHS[month-1]} {year} is closed — read only. No edits allowed.</div>
+            {isAdmin && <button onClick={reopenMonth} style={{background:"rgba(245,158,11,0.15)",color:"#f59e0b",border:"1px solid rgba(245,158,11,0.3)",padding:"5px 14px",borderRadius:8,fontSize:12,fontWeight:700,cursor:"pointer"}}>Reopen ↗</button>}
+          </div>
+        )}
+        {/* ── Low fund alert ── */}
+        {fundBalance < fundAlert && fundBalance >= 0 && (
+          <div style={{background:"rgba(239,68,68,0.08)",border:"1px solid rgba(239,68,68,0.3)",borderRadius:12,padding:"10px 16px",marginBottom:14,display:"flex",alignItems:"center",gap:10}}>
+            <span style={{fontSize:18}}>⚠️</span>
+            <div style={{fontSize:13,color:"#ef4444",fontWeight:700}}>Low Fund Alert: Only {Rs(fundBalance)} remaining in mess fund! (Alert threshold: {Rs(fundAlert)})</div>
+          </div>
+        )}
+
+        {/* ═══ DASHBOARD ═══ */}
+          {tab==="dashboard" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.kpiGrid}>
+                {[
+                  {icon:"💰",label:"Total Bill",val:Rs(totalBill),sub:`${monthExp.length} entries`,c:"#f59e0b"},
+                  {icon:"🏦",label:"Mess Fund",val:Rs(fundBalance),sub:`${Rs(totalFundIn)} collected`,c:"#10b981"},
+                  {icon:"🍽️",label:"Per Meal",val:Rs(perMeal.toFixed(0)),sub:`${totalMeals} meals · ${activeMembers.length} members`,c:"#3b82f6"},
+                  {icon:"⟳",label:"Pending Advances",val:Rs(monthAdv.filter(a=>!a.settled).reduce((s,a)=>s+a.amount,0)),sub:`${monthAdv.filter(a=>!a.settled).length} unsettled this month`,c:"#8b5cf6"},
+                ].map((k,i)=>(
+                  <div key={i} className="card-hover" style={{...S.kpi,borderTop:`3px solid ${k.c}`,animation:`fadeUp 0.5s ${i*0.08}s ease both`}}>
+                    <div style={{fontSize:22,marginBottom:8}}>{k.icon}</div>
+                    <div style={{fontSize:26,fontWeight:900,color:k.c,letterSpacing:"-1px",fontFamily:"'Sora',sans-serif"}}>{k.val}</div>
+                    <div style={{fontSize:10,color:"#64748b",textTransform:"uppercase",letterSpacing:"1.5px",marginTop:4}}>{k.label}</div>
+                    <div style={{fontSize:11,color:"#475569",marginTop:4}}>{k.sub}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={S.twoCol}>
+                <div className="card-hover" style={S.card}>
+                  <SH>Spending by Category</SH>
+                  {catTotals.length===0 && <Emp text="No expenses yet this month"/>}
+                  {catTotals.map(([cat,amt],i)=>(
+                    <div key={cat} style={{marginBottom:12,animation:`fadeUp 0.4s ${i*0.06}s ease both`}}>
+                      <div style={{display:"flex",justifyContent:"space-between",marginBottom:5}}>
+                        <span style={{fontSize:12,color:"#cbd5e1"}}>{cat}</span>
+                        <span style={{fontSize:12,fontWeight:700,color:CCOL[cat]||"#6b7280"}}>{Rs(amt)}</span>
+                      </div>
+                      <div style={{height:6,background:"#0f1420",borderRadius:99,overflow:"hidden"}}>
+                        <div style={{height:"100%",width:`${totalBill?(amt/totalBill*100):0}%`,background:CCOL[cat]||"#6b7280",borderRadius:99,transition:"width 0.6s ease"}}/>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="card-hover" style={S.card}>
+                  <SH>Recent Expenses</SH>
+                  {monthExp.length===0 && <Emp text="No expenses this month"/>}
+                  {[...monthExp].slice(-6).reverse().map(e=>(
+                    <div key={e.id} className="row-hover" style={{display:"flex",alignItems:"center",gap:10,padding:"8px 4px",borderRadius:8,marginBottom:4}}>
+                      <div style={{width:8,height:8,borderRadius:"50%",background:CCOL[e.category]||"#6b7280",flexShrink:0}}/>
+                      <div style={{flex:1,minWidth:0}}>
+                        <div style={{fontSize:13,color:"#e2e8f0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{e.desc}</div>
+                        <div style={{fontSize:11,color:"#475569"}}>{e.source==="fund"?"🏦 Fund":e.paidByName} · {e.date}</div>
+                      </div>
+                      <div style={{fontWeight:800,color:"#f59e0b",fontSize:13,flexShrink:0}}>{Rs(e.amount)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card-hover" style={S.card}>
+                <SH>Active Members — {SHORT[month-1]} {year} ({activeMembers.length})</SH>
+                <div style={{display:"flex",flexWrap:"wrap",gap:10}}>
+                  {activeMembers.map(m=>{
+                    const mc = mealCounts.find(x=>x.id===m.id);
+                    return (
+                      <div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 14px 8px 8px",borderRadius:99,background:(mc?.meals||0)>0?"rgba(16,185,129,0.08)":"rgba(239,68,68,0.06)",border:`1px solid ${(mc?.meals||0)>0?"#10b98130":"#ef444430"}`}}>
+                        <Av name={m.name} size={28}/>
+                        <div>
+                          <div style={{fontSize:12,fontWeight:700,color:"#e2e8f0"}}>{m.name}</div>
+                          <div style={{fontSize:10,color:(mc?.meals||0)>0?"#10b981":"#64748b"}}>{mc?.meals||0} meals · {Rs(((mc?.meals||0)*perMeal).toFixed(0))}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ═══ EXPENSES ═══ */}
+          {tab==="expenses" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}>
+                <div style={S.barTitle}>Expenses — {SHORT[month-1]} {year}</div>
+                {isAdmin && <div style={{display:"flex",gap:8}}>
+                  <Btn onClick={()=>{setModal("expense");setForm({date:now.toISOString().slice(0,10),source:"fund"})}} c="amber">+ Add Expense</Btn>
+                  <Btn onClick={resetExpenses} c="red-ghost">🗑 Reset Month</Btn>
+                </div>}
+              </div>
+              <div style={S.card}>
+                {monthExp.length===0 && <Emp text="No expenses this month. Hit '+ Add Expense' to start!"/>}
+                {monthExp.length>0 && (
+                  <>
+                    <div style={{overflowX:"auto"}}>
+                      <table style={S.tbl}>
+                        <thead><tr>{["Date","Category","Description","Source","Amount",...(isAdmin?[""]:[])].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
+                        <tbody>
+                          {[...monthExp].reverse().map(e=>(
+                            <tr key={e.id} className="row-hover" style={S.tr}>
+                              <td style={S.td}>{e.date}</td>
+                              <td style={S.td}><span style={{...S.badge,background:(CCOL[e.category]||"#6b7280")+"22",color:CCOL[e.category]||"#6b7280"}}>{e.category}</span></td>
+                              <td style={S.td}>{e.desc}{e.qty&&<span style={{fontSize:10,color:"#64748b",marginLeft:4}}>({e.qty}{e.unit?` ${e.unit}`:""})</span>}</td>
+                              <td style={S.td}>
+                                {e.source==="fund"
+                                  ? <span style={{...S.badge,background:"#10b98122",color:"#10b981"}}>🏦 Mess Fund</span>
+                                  : <div style={{display:"flex",alignItems:"center",gap:6}}><Av name={e.paidByName||"M"} size={22}/><span style={{fontSize:12,color:"#94a3b8"}}>{e.paidByName}</span></div>}
+                              </td>
+                              <td style={{...S.td,fontWeight:800,color:"#f59e0b"}}>{Rs(e.amount)}</td>
+                              {isAdmin && <td style={S.td}><button onClick={()=>deleteExpense(e.id)} style={S.delBtn}>✕</button></td>}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div style={{display:"flex",justifyContent:"space-between",padding:"12px 0 0",fontSize:13,color:"#64748b"}}>
+                      <span>{monthExp.length} entries</span>
+                      <span>Total: <b style={{color:"#f59e0b",fontSize:15}}>{Rs(totalBill)}</b></span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ═══ MESS FUND ═══ */}
+          {tab==="fund" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}>
+                <div style={S.barTitle}>🏦 Mess Fund</div>
+                {isAdmin && <div style={{display:"flex",gap:8}}>
+                  <Btn onClick={()=>{setModal("fund");setForm({})}} c="green">+ Add Deposit</Btn>
+                  <Btn onClick={resetFund} c="red-ghost">🗑 Reset Fund</Btn>
+                </div>}
+              </div>
+              <div style={{...S.kpiGrid,gridTemplateColumns:"repeat(3,1fr)",marginBottom:16}}>
+                {[
+                  {icon:"⬆️",label:"Total Collected",val:Rs(totalFundIn),c:"#10b981"},
+                  {icon:"⬇️",label:"Used in Expenses",val:Rs(fundUsed),c:"#ef4444"},
+                  {icon:"🏦",label:"Available Balance",val:Rs(fundBalance),c:fundBalance>=0?"#f59e0b":"#ef4444"},
+                ].map((k,i)=>(
+                  <div key={i} className="card-hover" style={{...S.kpi,borderTop:`3px solid ${k.c}`}}>
+                    <div style={{fontSize:22}}>{k.icon}</div>
+                    <div style={{fontSize:24,fontWeight:900,color:k.c,fontFamily:"'Sora',sans-serif",letterSpacing:"-0.5px"}}>{k.val}</div>
+                    <div style={{fontSize:10,color:"#64748b",textTransform:"uppercase",letterSpacing:"1px",marginTop:4}}>{k.label}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={S.twoCol}>
+                <div style={S.card}>
+                  <SH>💰 Member Deposits</SH>
+                  {fundTxns.length===0 && <Emp text="No deposits yet. Members give you money → record here."/>}
+                  {[...fundTxns].reverse().map(t=>(
+                    <div key={t.id} className="row-hover" style={{...S.advRow,padding:"10px 6px",borderRadius:8}}>
+                      <Av name={t.memberName} size={36}/>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{t.memberName}</div>
+                        <div style={{fontSize:11,color:"#475569"}}>{t.note} · {t.date}</div>
+                      </div>
+                      <div style={{color:"#10b981",fontWeight:800,fontSize:14}}>+{Rs(t.amount)}</div>
+                      {isAdmin && <button onClick={()=>deleteFund(t.id)} style={S.delBtn}>✕</button>}
+                    </div>
+                  ))}
+                </div>
+                <div style={S.card}>
+                  <SH>🛒 Fund Expenses</SH>
+                  {expenses.filter(e=>e.source==="fund").length===0 && <Emp text="No fund expenses yet"/>}
+                  {expenses.filter(e=>e.source==="fund").slice().reverse().map(e=>(
+                    <div key={e.id} className="row-hover" style={{...S.advRow,padding:"10px 6px",borderRadius:8}}>
+                      <div style={{width:36,height:36,borderRadius:10,background:(CCOL[e.category]||"#6b7280")+"22",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14,flexShrink:0}}>{e.category.slice(0,2)}</div>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{e.desc}</div>
+                        <div style={{fontSize:11,color:"#475569"}}>{e.category} · {e.date}</div>
+                      </div>
+                      <div style={{color:"#ef4444",fontWeight:800,fontSize:14}}>-{Rs(e.amount)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={S.card}>
+                <SH>Member Contribution Summary</SH>
+                <div style={{overflowX:"auto"}}>
+                  <table style={S.tbl}>
+                    <thead><tr>{["Member","Total Deposited","This Month",...(isAdmin?["Quick Add"]:[])].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
+                    <tbody>
+                      {activeMembers.map(m=>{
+                        const total = fundTxns.filter(t=>t.memberId===m.id).reduce((s,t)=>s+t.amount,0);
+                        const thisM = monthFund.filter(t=>t.memberId===m.id).reduce((s,t)=>s+t.amount,0);
+                        return (
+                          <tr key={m.id} className="row-hover" style={S.tr}>
+                            <td style={S.td}><div style={{display:"flex",alignItems:"center",gap:8}}><Av name={m.name} size={26}/><b>{m.name}</b></div></td>
+                            <td style={{...S.td,color:"#10b981",fontWeight:700}}>{Rs(total)}</td>
+                            <td style={{...S.td,color:"#f59e0b",fontWeight:700}}>{Rs(thisM)}</td>
+                            {isAdmin && <td style={S.td}><button onClick={()=>{setModal("fund");setForm({memberId:m.id})}} style={{...S.badge,background:"#10b98120",color:"#10b981",border:"1px solid #10b98140",cursor:"pointer"}}>+ Add</button></td>}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ═══ ATTENDANCE ═══ */}
+          {tab==="attendance" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}>
+                <div style={S.barTitle}>📅 Attendance — {SHORT[month-1]} {year}</div>
+                {isAdmin && <Btn onClick={resetAttendance} c="red-ghost">🗑 Reset Month</Btn>}
+              </div>
+              {isAdmin && (
+                <div style={{...S.card,marginBottom:14}}>
+                  <SH>Mark Attendance</SH>
+                  <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:16}}>
+                    {/* Date constrained to selected month */}
+                    <input type="date" style={{...S.inp,maxWidth:180}} value={attDate}
+                      min={`${year}-${String(month).padStart(2,'0')}-01`}
+                      max={new Date(year,month,0).toISOString().slice(0,10)}
+                      onChange={e=>setAttDate(e.target.value)}/>
+                    {/* Quick prev/next day buttons */}
+                    <button onClick={()=>{
+                      const d=new Date(attDate); d.setDate(d.getDate()-1);
+                      const min=new Date(year,month-1,1);
+                      if(d>=min) setAttDate(d.toISOString().slice(0,10));
+                    }} style={{...S.delBtn,width:32,height:32,fontSize:14,borderRadius:8}}>‹</button>
+                    <button onClick={()=>{
+                      const d=new Date(attDate); d.setDate(d.getDate()+1);
+                      const max=new Date(year,month,0);
+                      if(d<=max) setAttDate(d.toISOString().slice(0,10));
+                    }} style={{...S.delBtn,width:32,height:32,fontSize:14,borderRadius:8}}>›</button>
+                    <Btn onClick={()=>markAll(attDate,true)} c="green">✅ All Present</Btn>
+                    <Btn onClick={()=>markAll(attDate,false)} c="red">❌ All Absent</Btn>
+                    <span style={{fontSize:12,color:"#64748b"}}>{activeMembers.filter(m=>attendance[attDate]?.[m.id]===true).length}/{activeMembers.length} present today</span>
+                  </div>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+                    {activeMembers.map(m=>{
+                      const p = attendance[attDate]?.[m.id]===true;
+                      const streak = absentFlags[m.id];
+                      return (
+                        <button key={m.id} onClick={()=>toggleAtt(attDate,m.id)}
+                          style={{display:"flex",alignItems:"center",gap:8,padding:"6px 14px 6px 8px",borderRadius:99,border:`2px solid ${p?"#10b981":"#ef4444"}`,background:p?"#10b98115":"#ef444415",cursor:"pointer",color:p?"#10b981":"#ef4444",fontWeight:600,fontSize:12,transition:"all 0.15s"}}>
+                          <Av name={m.name} size={24}/>{m.name}<span style={{fontWeight:800}}>{p?"✓":"✗"}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div style={{...S.kpiGrid,gridTemplateColumns:"repeat(3,1fr)",marginBottom:14}}>
+                {[
+                  {icon:"🍽️",label:"Total Meals",val:totalMeals,c:"#3b82f6"},
+                  {icon:"💰",label:"Total Bill",val:Rs(totalBill),c:"#f59e0b"},
+                  {icon:"🥘",label:"Per Meal Cost",val:Rs(perMeal.toFixed(2)),c:"#10b981"},
+                ].map((k,i)=>(
+                  <div key={i} className="card-hover" style={{...S.kpi,borderTop:`3px solid ${k.c}`}}>
+                    <div style={{fontSize:20}}>{k.icon}</div>
+                    <div style={{fontSize:22,fontWeight:900,color:k.c,fontFamily:"'Sora',sans-serif"}}>{k.val}</div>
+                    <div style={{fontSize:10,color:"#64748b",textTransform:"uppercase",letterSpacing:"1px",marginTop:3}}>{k.label}</div>
+                  </div>
+                ))}
+              </div>
+              <div style={S.card}>
+                <SH>Attendance Calendar — {SHORT[month-1]} {year}</SH>
+                <div style={{overflowX:"auto"}}>
+                  <table style={{...S.tbl,tableLayout:"fixed"}}>
+                    <thead>
+                      <tr>
+                        <th style={{...S.th,minWidth:110,position:"sticky",left:0,background:"#111827"}}>Member</th>
+                        {monthDays.map(d=>{
+                          const day=parseInt(d.slice(8));
+                          const dow=["S","M","T","W","T","F","S"][new Date(d).getDay()];
+                          return <th key={d} style={{...S.th,textAlign:"center",width:26,padding:"6px 1px",fontSize:9}}><div style={{color:"#475569"}}>{dow}</div><div style={{color:"#cbd5e1"}}>{day}</div></th>;
+                        })}
+                        <th style={{...S.th,textAlign:"center",minWidth:50}}>Meals</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeMembers.map(m=>(
+                        <tr key={m.id} className="row-hover" style={S.tr}>
+                          <td style={{...S.td,position:"sticky",left:0,background:"#111827",fontSize:12,fontWeight:700}}>{m.name}</td>
+                          {monthDays.map(d=>{
+                            const p=attendance[d]?.[m.id]===true;
+                            const marked=attendance[d]!==undefined&&attendance[d][m.id]!==undefined;
+                            return (
+                              <td key={d} style={{...S.td,textAlign:"center",padding:"4px 1px",cursor:isAdmin?"pointer":"default"}}
+                                onClick={()=>isAdmin&&!isLocked&&toggleAtt(d,m.id)}>
+                                <div style={{width:18,height:18,borderRadius:"50%",margin:"0 auto",background:p?"#10b981":marked?"#ef444430":"#1a2035",display:"flex",alignItems:"center",justifyContent:"center",fontSize:8,color:p?"#fff":"#ef4444",transition:"all 0.15s"}}>
+                                  {p?"✓":marked?"✗":""}
+                                </div>
+                              </td>
+                            );
+                          })}
+                          <td style={{...S.td,textAlign:"center",fontWeight:900,color:"#f59e0b",fontSize:14}}>
+                            {mealCounts.find(x=>x.id===m.id)?.meals||0}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ═══ MEMBERS ═══ */}
+          {tab==="members" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={S.barTitle}>Members</div></div>
+
+              {isAdmin && (
+                <div style={{...S.card,marginBottom:14}}>
+                  <SH>Add New Member — joins from {SHORT[month-1]} {year}</SH>
+                  <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+                    <input style={{...S.inp,flex:2,minWidth:160}} placeholder="Full name…" value={newMember}
+                      onChange={e=>setNewMember(e.target.value)} onKeyDown={e=>e.key==="Enter"&&addMember()}/>
+                    <input style={{...S.inp,flex:1,minWidth:130}} placeholder="Phone (optional)" value={newPhone}
+                      onChange={e=>setNewPhone(e.target.value)} type="tel"/>
+                    <Btn onClick={addMember} c="amber">+ Add</Btn>
+                  </div>
+                  <div style={{fontSize:11,color:"#475569",marginTop:8}}>💡 This member will appear from {SHORT[month-1]} {year} onwards. Use month selector to add retroactively.</div>
+                </div>
+              )}
+
+              {/* Active this month */}
+              <div style={{fontSize:12,color:"#f59e0b",fontWeight:700,marginBottom:8}}>✅ Active in {SHORT[month-1]} {year} ({activeMembers.length})</div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(165px,1fr))",gap:12,marginBottom:20}}>
+                {activeMembers.map((m,i)=>(
+                  <div key={m.id} className="card-hover" style={{...S.mCard,animation:`fadeUp 0.4s ${i*0.05}s ease both`}}>
+                    <div style={{fontSize:10,color:"#475569",position:"absolute",top:10,left:12,fontWeight:700}}>#{i+1}</div>
+                    <Av name={m.name} size={50}/>
+                    {editId===m.id ? (
+                      <div style={{width:"100%",textAlign:"center"}}>
+                        <input autoFocus style={{...S.inp,textAlign:"center",marginBottom:6}} defaultValue={m.name}
+                          onKeyDown={e=>{if(e.key==="Enter")renameMember(m.id,e.target.value);if(e.key==="Escape")setEditId(null);}}/>
+                        <div style={{fontSize:10,color:"#64748b"}}>Enter to save</div>
+                      </div>
+                    ) : <div style={{fontSize:13,fontWeight:700,color:"#f1f5f9",textAlign:"center"}}>{m.name}</div>}
+                    <div style={{fontSize:10,color:"#475569"}}>Since {SHORT[(m.joinedMonth||1)-1]} {m.joinedYear||""}</div>
+                    {m.phone && <div style={{fontSize:10,color:"#64748b"}}>📱 {m.phone}</div>}
+                    {isAdmin && (
+                      <div style={{display:"flex",gap:5,marginTop:4,flexWrap:"wrap",justifyContent:"center"}}>
+                        <button onClick={()=>setEditId(m.id)} style={{background:"#1e2a45",color:"#94a3b8",border:"none",padding:"4px 8px",borderRadius:7,fontSize:10,cursor:"pointer"}}>✏️ Rename</button>
+                        <button onClick={()=>setModal(`phone_${m.id}`)} style={{background:"#1e2a45",color:"#94a3b8",border:"none",padding:"4px 8px",borderRadius:7,fontSize:10,cursor:"pointer"}}>📱 Phone</button>
+                        <button onClick={()=>removeMember(m.id)} style={{background:"#ef444415",color:"#ef4444",border:"none",padding:"4px 8px",borderRadius:7,fontSize:10,cursor:"pointer"}}>🚪 Remove</button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Members who have left (visible in past months) */}
+              {members.filter(m=>!isMemberActive(m,year,month)).length > 0 && (
+                <>
+                  <div style={{fontSize:12,color:"#64748b",fontWeight:700,marginBottom:8}}>⬛ Not in {SHORT[month-1]} {year}</div>
+                  <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(165px,1fr))",gap:12}}>
+                    {members.filter(m=>!isMemberActive(m,year,month)).map((m,i)=>(
+                      <div key={m.id} style={{...S.mCard,opacity:0.45}}>
+                        <Av name={m.name} size={40}/>
+                        <div style={{fontSize:12,fontWeight:700,color:"#94a3b8",textAlign:"center"}}>{m.name}</div>
+                        <div style={{fontSize:10,color:"#475569",textAlign:"center"}}>
+                          {m.leftYear ? `Left ${SHORT[(m.leftMonth||1)-1]} ${m.leftYear}` : `Joins ${SHORT[(m.joinedMonth||1)-1]} ${m.joinedYear||""}`}
+                        </div>
+                        {isAdmin && (
+                          <button onClick={()=>{ setMembers(p=>p.map(x=>x.id===m.id?{...x,leftYear:null,leftMonth:null}:x)); showToast(`${m.name} re-activated from ${SHORT[month-1]} ${year}`); }}
+                            style={{background:"#10b98120",color:"#10b981",border:"1px solid #10b98140",padding:"4px 12px",borderRadius:8,fontSize:10,cursor:"pointer",marginTop:4}}>
+                            ✅ Re-activate
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ═══ ADVANCES ═══ */}
+          {tab==="advances" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}>
+                <div style={S.barTitle}>⟳ Member Purchases for Mess</div>
+                {isAdmin && <div style={{display:"flex",gap:8}}>
+                  <Btn onClick={()=>{setModal("advance");setForm({})}} c="purple">+ Record</Btn>
+                  <Btn onClick={resetAdvances} c="red-ghost">🗑 Reset All</Btn>
+                </div>}
+              </div>
+              <div style={{...S.card,background:"rgba(139,92,246,0.06)",border:"1px solid #8b5cf630",marginBottom:14,fontSize:13,color:"#94a3b8",lineHeight:1.7}}>
+                ℹ️ <b style={{color:"#a78bfa"}}>Advance</b> = Member bought something for mess from their own pocket (not from mess fund). Gets credited in settlement.
+              </div>
+              <div style={S.twoCol}>
+                <div style={S.card}>
+                  <SH>🔴 Pending ({monthAdv.filter(a=>!a.settled).length}) — {SHORT[month-1]} {year}</SH>
+                  {monthAdv.filter(a=>!a.settled).length===0 && <Emp text="No pending advances this month"/>}
+                  {monthAdv.filter(a=>!a.settled).map(a=>(
+                    <div key={a.id} className="row-hover" style={{...S.advRow,padding:"10px 6px",borderRadius:8,marginBottom:6}}>
+                      <Av name={a.memberName} size={36}/>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{a.memberName}</div>
+                        <div style={{fontSize:11,color:"#475569"}}>{a.note} · {a.date}</div>
+                      </div>
+                      <div style={{textAlign:"right"}}>
+                        <div style={{color:"#f59e0b",fontWeight:800,fontSize:14}}>{Rs(a.amount)}</div>
+                        {isAdmin && <div style={{display:"flex",gap:4,marginTop:4,justifyContent:"flex-end"}}>
+                          <button onClick={()=>settleAdv(a.id)} style={{...S.badge,background:"#10b98120",color:"#10b981",border:"1px solid #10b98140",cursor:"pointer",fontSize:10}}>Settle ✓</button>
+                          <button onClick={()=>deleteAdv(a.id)} style={S.delBtn}>✕</button>
+                        </div>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div style={S.card}>
+                  <SH>🟢 Settled ({monthAdv.filter(a=>a.settled).length}) — {SHORT[month-1]} {year}</SH>
+                  {monthAdv.filter(a=>a.settled).length===0 && <Emp text="No settled advances this month"/>}
+                  {monthAdv.filter(a=>a.settled).map(a=>(
+                    <div key={a.id} className="row-hover" style={{...S.advRow,opacity:0.55,padding:"10px 6px",borderRadius:8,marginBottom:6}}>
+                      <Av name={a.memberName} size={36}/>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{a.memberName}</div>
+                        <div style={{fontSize:11,color:"#475569"}}>{a.note} · {a.date}</div>
+                      </div>
+                      <div style={{color:"#10b981",fontWeight:800,fontSize:14}}>{Rs(a.amount)} ✓</div>
+                      {isAdmin && <button onClick={()=>deleteAdv(a.id)} style={S.delBtn}>✕</button>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ═══ SETTLEMENT ═══ */}
+          {tab==="settlement" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={S.barTitle}>✓ Settlement — {MONTHS[month-1]} {year}</div></div>
+              <div style={S.card}>
+                <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                  {[
+                    {label:"Total Bill",val:Rs(totalBill),c:"#f1f5f9"},
+                    {label:"Active Members",val:activeMembers.length,c:"#3b82f6"},
+                    {label:"Total Meals",val:totalMeals,c:"#3b82f6"},
+                    {label:"Per Meal",val:Rs(perMeal.toFixed(2)),c:"#10b981"},
+                  ].map((k,i)=>(
+                    <div key={i} style={{flex:1,minWidth:120,background:"#0f1420",borderRadius:12,padding:14,textAlign:"center"}}>
+                      <div style={{fontSize:10,color:"#475569",textTransform:"uppercase",letterSpacing:"1px"}}>{k.label}</div>
+                      <div style={{fontSize:20,fontWeight:900,color:k.c,marginTop:6,fontFamily:"'Sora',sans-serif"}}>{k.val}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{...S.card,border:`1px solid ${sCheck.ok?"#10b98140":"#ef444440"}`,background:sCheck.ok?"rgba(16,185,129,0.05)":"rgba(239,68,68,0.05)",marginBottom:14}}>
+                {sCheck.ok ? (
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <div style={{fontSize:24}}>✅</div>
+                    <div>
+                      <div style={{fontWeight:800,color:"#10b981",fontSize:14}}>Settlement Balanced!</div>
+                      <div style={{fontSize:12,color:"#64748b",marginTop:2}}>💚 Gets back: {Rs(sCheck.gets.toFixed(0))} = ❤️ Pays: {Rs(sCheck.pays.toFixed(0))}</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{fontWeight:800,color:"#ef4444",marginBottom:6}}>⚠️ Imbalance — Difference: {Rs(sCheck.diff.toFixed(0))}</div>
+                    <div style={{fontSize:12,color:"#94a3b8",marginBottom:4}}>💚 Gets: {Rs(sCheck.gets.toFixed(0))} · ❤️ Pays: {Rs(sCheck.pays.toFixed(0))}</div>
+                    <div style={{fontSize:11,color:"#64748b"}}>Usually caused by unsettled advances. Go to Advances tab → mark pending ones as Settled.</div>
+                  </div>
+                )}
+              </div>
+              {totalBill>0 && (
+                <div style={S.card}>
+                  <SH>Member-wise Balance Sheet</SH>
+                  <div style={{overflowX:"auto"}}>
+                    <table style={S.tbl}>
+                      <thead><tr>{["#","Member","Meals","Due","Fund","Direct","Adv","Paid","Balance","Status"].map(h=><th key={h} style={S.th}>{h}</th>)}</tr></thead>
+                      <tbody>
+                        {settlement.map((m,i)=>(
+                          <tr key={m.id} className="row-hover" style={S.tr}>
+                            <td style={{...S.td,color:"#64748b"}}>{i+1}</td>
+                            <td style={S.td}><div style={{display:"flex",alignItems:"center",gap:8}}><Av name={m.name} size={26}/><b>{m.name}</b></div></td>
+                            <td style={{...S.td,color:"#3b82f6",fontWeight:700}}>{m.meals}</td>
+                            <td style={{...S.td,color:"#f59e0b",fontWeight:700}}>{Rs(m.due.toFixed(0))}</td>
+                            <td style={S.td}>{Rs(m.fundDepo.toFixed(0))}</td>
+                            <td style={S.td}>{Rs(m.directPaid.toFixed(0))}</td>
+                            <td style={S.td}>{Rs(m.advCredit.toFixed(0))}</td>
+                            <td style={{...S.td,fontWeight:700}}>{Rs(m.totalPaid.toFixed(0))}</td>
+                            <td style={{...S.td,fontWeight:900,fontSize:15,color:m.balance>=0?"#10b981":"#ef4444"}}>
+                              {m.balance>=0?"+":""}₹{Math.abs(m.balance).toFixed(0)}
+                            </td>
+                            <td style={S.td}>
+                              {m.balance>=0
+                                ?<span style={{...S.badge,background:"#10b98122",color:"#10b981"}}>Gets {Rs(Math.abs(m.balance).toFixed(0))}</span>
+                                :<span style={{...S.badge,background:"#ef444422",color:"#ef4444"}}>Pays {Rs(Math.abs(m.balance).toFixed(0))}</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div style={{marginTop:14,padding:12,background:"#0f1420",borderRadius:10,fontSize:11,color:"#64748b",lineHeight:1.7}}>
+                    💚 <b>Gets</b> = Paid more than meal share · ❤️ <b>Pays</b> = Owes manager · 🏦 Fund = Money given to manager · ⟳ Adv = Bought for mess personally
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ═══ NOTIFY / WHATSAPP ═══ */}
+          {tab==="notify" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={S.barTitle}>📱 Notify Members — {SHORT[month-1]} {year}</div></div>
+
+              <div style={{...S.card,background:"rgba(37,211,102,0.06)",border:"1px solid rgba(37,211,102,0.2)",marginBottom:14}}>
+                <div style={{fontSize:13,color:"#94a3b8",lineHeight:1.8}}>
+                  <b style={{color:"#25d366"}}>📲 WhatsApp Notifications</b><br/>
+                  Tap <b>Open WhatsApp</b> to send a pre-filled message to that member. Or tap <b>Copy</b> to copy the message and paste anywhere.<br/>
+                  <span style={{fontSize:11,color:"#64748b"}}>Add phone numbers in Members tab for direct WhatsApp links.</span>
+                </div>
+              </div>
+
+              {/* Due Alert — members who owe money */}
+              {settlement.filter(m=>m.balance<0).length>0 && (
+                <div style={{...S.card,border:"1px solid #ef444430",marginBottom:14}}>
+                  <SH>🔴 Due Alert — Members Who Need to Pay</SH>
+                  <div style={{display:"grid",gap:10}}>
+                    {settlement.filter(m=>m.balance<0).map(m=>{
+                      const msg = generateDueMsg(m);
+                      const mem = members.find(x=>x.id===m.id);
+                      return (
+                        <div key={m.id} style={{display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:"rgba(239,68,68,0.06)",border:"1px solid #ef444425",borderRadius:12,flexWrap:"wrap"}}>
+                          <Av name={m.name} size={40}/>
+                          <div style={{flex:1}}>
+                            <div style={{fontWeight:700,color:"#f1f5f9",fontSize:14}}>{m.name}</div>
+                            <div style={{fontSize:12,color:"#ef4444",fontWeight:700,marginTop:2}}>Owes {Rs(Math.abs(m.balance).toFixed(0))}</div>
+                            <div style={{fontSize:11,color:"#64748b"}}>{m.meals} meals · Due: {Rs(m.due.toFixed(0))} · Paid: {Rs(m.totalPaid.toFixed(0))}</div>
+                          </div>
+                          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                            <button onClick={()=>copyMsg(msg,`due_${m.id}`)}
+                              style={{background:copiedId===`due_${m.id}`?"#10b98120":"#1e2a45",color:copiedId===`due_${m.id}`?"#10b981":"#94a3b8",border:"none",padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:700,cursor:"pointer"}}>
+                              {copiedId===`due_${m.id}`?"✓ Copied!":"📋 Copy"}
+                            </button>
+                            <button onClick={()=>openWhatsApp(mem?.phone||"",msg)}
+                              style={{background:"linear-gradient(135deg,#25d366,#128c7e)",color:"#fff",border:"none",padding:"7px 14px",borderRadius:8,fontSize:12,fontWeight:700,cursor:"pointer"}}>
+                              💬 WhatsApp
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Full summary for all members */}
+              <div style={S.card}>
+                <SH>📊 Monthly Summary — All Members</SH>
+                <div style={{display:"grid",gap:12}}>
+                  {activeMembers.map(m=>{
+                    const s   = settlement.find(x=>x.id===m.id)||{};
+                    const msg = generateMsg(m);
+                    const mem = members.find(x=>x.id===m.id);
+                    const isPositive = (s.balance||0) >= 0;
+                    return (
+                      <div key={m.id} style={{border:`1px solid ${isPositive?"rgba(16,185,129,0.2)":"rgba(239,68,68,0.2)"}`,borderRadius:14,padding:16,background:isPositive?"rgba(16,185,129,0.04)":"rgba(239,68,68,0.04)"}}>
+                        <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:12}}>
+                          <Av name={m.name} size={44}/>
+                          <div style={{flex:1}}>
+                            <div style={{fontWeight:800,color:"#f1f5f9",fontSize:15}}>{m.name}</div>
+                            <div style={{fontSize:11,color:"#64748b",marginTop:2}}>
+                              {s.meals||0} meals · Due: {Rs((s.due||0).toFixed(0))} · Paid: {Rs((s.totalPaid||0).toFixed(0))}
+                            </div>
+                          </div>
+                          <div style={{textAlign:"right"}}>
+                            <div style={{fontSize:18,fontWeight:900,color:isPositive?"#10b981":"#ef4444",fontFamily:"'Sora',sans-serif"}}>
+                              {isPositive?"+":""}₹{Math.abs(s.balance||0).toFixed(0)}
+                            </div>
+                            <div style={{fontSize:10,color:isPositive?"#10b981":"#ef4444",fontWeight:700}}>
+                              {isPositive?"Gets back":"Owes"}
+                            </div>
+                          </div>
+                        </div>
+                        {/* Message preview */}
+                        <div style={{background:"#0f1420",borderRadius:10,padding:"10px 12px",fontSize:11,color:"#64748b",lineHeight:1.7,marginBottom:12,fontFamily:"monospace",maxHeight:100,overflow:"hidden",position:"relative"}}>
+                          {msg.split("\n").slice(0,5).join("\n")}…
+                          <div style={{position:"absolute",bottom:0,left:0,right:0,height:30,background:"linear-gradient(transparent,#0f1420)"}}/>
+                        </div>
+                        <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                          <button onClick={()=>copyMsg(msg,m.id)}
+                            style={{background:copiedId===m.id?"#10b98120":"#1e2a45",color:copiedId===m.id?"#10b981":"#94a3b8",border:"none",padding:"8px 16px",borderRadius:9,fontSize:12,fontWeight:700,cursor:"pointer",transition:"all 0.2s"}}>
+                            {copiedId===m.id?"✓ Copied!":"📋 Copy Message"}
+                          </button>
+                          <button onClick={()=>openWhatsApp(mem?.phone||"",msg)}
+                            style={{background:"linear-gradient(135deg,#25d366,#128c7e)",color:"#fff",border:"none",padding:"8px 16px",borderRadius:9,fontSize:12,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",gap:6}}>
+                            💬 {mem?.phone?"Open WhatsApp":"WhatsApp (pick contact)"}
+                          </button>
+                          {isAdmin && !isPositive && (
+                            <span style={{...S.badge,background:"#ef444420",color:"#ef4444",padding:"8px 14px",fontSize:12,alignSelf:"center"}}>⚠️ Due: {Rs(Math.abs(s.balance||0).toFixed(0))}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+
+          {/* ═══ ANALYTICS ═══ */}
+          {tab==="analytics" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={S.barTitle}>📊 Analytics — {SHORT[month-1]} {year}</div></div>
+
+              {/* Weekly spending chart */}
+              <div style={S.card}>
+                <SH>Weekly Spending Breakdown</SH>
+                {weeklySpend.every(w=>w===0) && <Emp text="Add expenses to see weekly breakdown"/>}
+                {!weeklySpend.every(w=>w===0) && (
+                  <div style={{display:"flex",alignItems:"flex-end",gap:8,height:140,padding:"0 8px 0"}}>
+                    {weeklySpend.map((amt,i)=>{
+                      const max = Math.max(...weeklySpend,1);
+                      const h = Math.round((amt/max)*110)+10;
+                      return (
+                        <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}>
+                          <div style={{fontSize:10,color:"#f59e0b",fontWeight:700}}>{Rs(amt.toFixed(0))}</div>
+                          <div style={{width:"100%",height:h,background:"linear-gradient(180deg,#f59e0b,#f97316)",borderRadius:"6px 6px 0 0",transition:"height 0.5s ease",minHeight:4}}/>
+                          <div style={{fontSize:11,color:"#64748b",fontWeight:600}}>Wk {i+1}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Category pie-style breakdown */}
+              <div style={S.twoCol}>
+                <div style={S.card}>
+                  <SH>Top Spending Categories</SH>
+                  {catTotals.length===0 && <Emp text="No data yet"/>}
+                  {catTotals.slice(0,6).map(([cat,amt],i)=>(
+                    <div key={cat} style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
+                      <div style={{fontSize:18,width:28}}>{cat.split(" ")[0]}</div>
+                      <div style={{flex:1}}>
+                        <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
+                          <span style={{fontSize:12,color:"#cbd5e1"}}>{cat.slice(3)}</span>
+                          <span style={{fontSize:12,fontWeight:700,color:CCOL[cat]||"#6b7280"}}>{totalBill?`${((amt/totalBill)*100).toFixed(0)}%`:""}</span>
+                        </div>
+                        <div style={{height:5,background:"#111520",borderRadius:99,overflow:"hidden"}}>
+                          <div style={{height:"100%",width:`${totalBill?(amt/totalBill*100):0}%`,background:CCOL[cat]||"#6b7280",borderRadius:99}}/>
+                        </div>
+                      </div>
+                      <span style={{fontSize:12,fontWeight:700,color:CCOL[cat]||"#6b7280",minWidth:60,textAlign:"right"}}>{Rs(amt.toFixed(0))}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={S.card}>
+                  <SH>Member Meal Comparison</SH>
+                  {mealCounts.length===0 && <Emp text="No attendance data"/>}
+                  {mealCounts.sort((a,b)=>b.meals-a.meals).map(m=>{
+                    const max = Math.max(...mealCounts.map(x=>x.meals),1);
+                    return (
+                      <div key={m.id} style={{marginBottom:10}}>
+                        <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
+                          <span style={{fontSize:12,color:"#cbd5e1"}}>{m.name}</span>
+                          <span style={{fontSize:12,fontWeight:700,color:"#f59e0b"}}>{m.meals}d · {Rs((m.meals*perMeal).toFixed(0))}</span>
+                        </div>
+                        <div style={{height:5,background:"#111520",borderRadius:99,overflow:"hidden"}}>
+                          <div style={{height:"100%",width:`${max?(m.meals/max*100):0}%`,background:avatarBg(m.name),borderRadius:99}}/>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Fund flow summary */}
+              <div style={S.card}>
+                <SH>Mess Fund Flow — All Time</SH>
+                <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                  {[
+                    {label:"Total Collected",val:Rs(totalFundIn),icon:"⬆️",c:"#10b981"},
+                    {label:"Total Spent",val:Rs(fundUsed),icon:"⬇️",c:"#ef4444"},
+                    {label:"Net Balance",val:Rs(fundBalance),icon:"🏦",c:fundBalance>=0?"#f59e0b":"#ef4444"},
+                    {label:"Petty Cash Out",val:Rs(pettyLog.filter(p=>p.type==="expense").reduce((s,p)=>s+p.amount,0)),icon:"💸",c:"#8b5cf6"},
+                  ].map((k,i)=>(
+                    <div key={i} style={{flex:1,minWidth:120,background:"#111520",borderRadius:12,padding:14,textAlign:"center",border:`1px solid ${k.c}22`}}>
+                      <div style={{fontSize:20}}>{k.icon}</div>
+                      <div style={{fontSize:18,fontWeight:800,color:k.c,marginTop:4,fontFamily:"'Sora',sans-serif"}}>{k.val}</div>
+                      <div style={{fontSize:10,color:"#64748b",marginTop:2}}>{k.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Pending approval requests */}
+              {pendingReq.filter(r=>r.status==="pending").length>0 && (
+                <div style={{...S.card,border:"1px solid rgba(245,158,11,0.3)"}}>
+                  <SH>⏳ Pending Expense Approvals ({pendingReq.filter(r=>r.status==="pending").length})</SH>
+                  {pendingReq.filter(r=>r.status==="pending").map(r=>(
+                    <div key={r.id} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 6px",borderRadius:8,marginBottom:6,background:"rgba(245,158,11,0.05)"}}>
+                      <div style={{flex:1}}>
+                        <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{r.desc}</div>
+                        <div style={{fontSize:11,color:"#64748b"}}>{r.category} · {r.submittedBy} · {r.date}</div>
+                      </div>
+                      <div style={{fontWeight:800,color:"#f59e0b"}}>{Rs(r.amount)}</div>
+                      {isAdmin && <div style={{display:"flex",gap:6}}>
+                        <button onClick={()=>approveReq(r)} style={{background:"#10b98120",color:"#10b981",border:"1px solid #10b98140",padding:"4px 10px",borderRadius:8,fontSize:11,fontWeight:700,cursor:"pointer"}}>✓ Approve</button>
+                        <button onClick={()=>rejectReq(r.id)} style={{background:"#ef444420",color:"#ef4444",border:"none",padding:"4px 8px",borderRadius:8,fontSize:11,cursor:"pointer"}}>✕</button>
+                      </div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Absent streak alerts */}
+              {Object.keys(absentFlags).length>0 && (
+                <div style={{...S.card,border:"1px solid rgba(239,68,68,0.3)"}}>
+                  <SH>🚨 Long Absence Alerts (5+ consecutive days)</SH>
+                  <div style={{display:"flex",flexWrap:"wrap",gap:8}}>
+                    {Object.entries(absentFlags).map(([id,days])=>{
+                      const m=activeMembers.find(x=>x.id===id);
+                      return m?(
+                        <div key={id} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 14px",borderRadius:99,background:"rgba(239,68,68,0.08)",border:"1px solid rgba(239,68,68,0.25)"}}>
+                          <Av name={m.name} size={26}/>
+                          <span style={{fontSize:12,fontWeight:700,color:"#ef4444"}}>{m.name}</span>
+                          <span style={{fontSize:10,color:"#ef4444",background:"rgba(239,68,68,0.2)",padding:"1px 7px",borderRadius:99}}>{days} days absent</span>
+                        </div>
+                      ):null;
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ═══ NOTES ═══ */}
+          {tab==="notes" && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}>
+                <div style={S.barTitle}>📝 Notes — {MONTHS[month-1]} {year}</div>
+                {isAdmin && <div style={{display:"flex",gap:8}}>
+                  <Btn onClick={()=>{setModal("petty");setForm({pettyType:"expense"})}} c="purple">+ Petty Cash</Btn>
+                  {!isLocked
+                    ? <Btn onClick={closeMonth} c="amber">🔒 Close Month</Btn>
+                    : <Btn onClick={reopenMonth} c="ghost">🔓 Reopen</Btn>}
+                </div>}
+              </div>
+
+              {/* Monthly memo */}
+              <div style={S.card}>
+                <SH>Month Memo / Notes</SH>
+                <textarea
+                  readOnly={!isAdmin||isLocked}
+                  placeholder="Add notes for this month — price changes, special events, member issues, anything important..."
+                  value={monthNotes[monthKey]||""}
+                  onChange={e=>setMonthNotes(p=>({...p,[monthKey]:e.target.value}))}
+                  style={{width:"100%",background:"#0f1420",border:"1px solid #1e2a45",color:"#e2e8f0",padding:"12px 14px",borderRadius:10,fontSize:13,minHeight:120,resize:"vertical",outline:"none",boxSizing:"border-box",fontFamily:"'DM Sans',sans-serif",lineHeight:1.6}}
+                />
+                {Object.entries(monthNotes).filter(([k,v])=>v&&k!==monthKey).slice(0,3).map(([k,v])=>{
+                  const [y,m]=k.split("-"); return (
+                    <div key={k} style={{marginTop:10,padding:"10px 14px",background:"#111520",borderRadius:10}}>
+                      <div style={{fontSize:10,color:"#64748b",marginBottom:4}}>{MONTHS[parseInt(m)-1]} {y}</div>
+                      <div style={{fontSize:12,color:"#94a3b8",lineHeight:1.6}}>{v}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Manager petty cash log */}
+              <div style={S.card}>
+                <SH right={isAdmin&&<Btn sm onClick={()=>{setModal("petty");setForm({pettyType:"expense"})}} c="purple">+ Log</Btn>}>💸 Manager Petty Cash Log</SH>
+                {pettyLog.filter(p=>p.month===month&&p.year===year).length===0 && <Emp text="No petty cash entries this month"/>}
+                {pettyLog.filter(p=>p.month===month&&p.year===year).map(p=>(
+                  <div key={p.id} className="row-hover" style={{display:"flex",alignItems:"center",gap:10,padding:"8px 6px",borderRadius:8,marginBottom:4}}>
+                    <div style={{fontSize:18}}>{p.type==="expense"?"💸":"💰"}</div>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:13,fontWeight:600,color:"#e2e8f0"}}>{p.desc}</div>
+                      <div style={{fontSize:11,color:"#64748b"}}>{p.date} · {p.type==="expense"?"Petty out":"Petty in"}</div>
+                    </div>
+                    <div style={{fontWeight:800,color:p.type==="expense"?"#ef4444":"#10b981",fontSize:14}}>{p.type==="expense"?"-":"+"}{Rs(p.amount)}</div>
+                    {isAdmin&&<button onClick={()=>setPettyLog(prev=>prev.filter(x=>x.id!==p.id))} style={S.delBtn}>✕</button>}
+                  </div>
+                ))}
+                {pettyLog.filter(p=>p.month===month&&p.year===year).length>0&&(
+                  <div style={{marginTop:10,padding:"8px 12px",background:"#111520",borderRadius:8,display:"flex",justifyContent:"space-between",fontSize:12,color:"#64748b"}}>
+                    <span>Total petty out</span>
+                    <b style={{color:"#ef4444"}}>{Rs(pettyLog.filter(p=>p.month===month&&p.year===year&&p.type==="expense").reduce((s,p)=>s+p.amount,0).toFixed(0))}</b>
+                  </div>
+                )}
+              </div>
+
+              {/* Submit expense request (non-admin / member view) */}
+              {!isAdmin && (
+                <div style={{...S.card,border:"1px solid rgba(139,92,246,0.3)"}}>
+                  <SH>📤 Submit Expense Request</SH>
+                  <div style={{fontSize:12,color:"#94a3b8",marginBottom:12}}>If you bought something for the mess, submit a request. The manager will approve it.</div>
+                  <Btn onClick={()=>setModal("request")} c="purple">+ Submit Request</Btn>
+                  {pendingReq.length>0&&(
+                    <div style={{marginTop:14}}>
+                      {pendingReq.slice(-3).reverse().map(r=>(
+                        <div key={r.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px",background:"#111520",borderRadius:8,marginBottom:4}}>
+                          <div style={{flex:1,fontSize:12,color:"#cbd5e1"}}>{r.desc} · {Rs(r.amount)}</div>
+                          <span style={{fontSize:10,padding:"2px 8px",borderRadius:99,background:r.status==="approved"?"#10b98120":r.status==="rejected"?"#ef444420":"#f59e0b20",color:r.status==="approved"?"#10b981":r.status==="rejected"?"#ef4444":"#f59e0b"}}>{r.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Low fund threshold setting */}
+              {isAdmin && (
+                <div style={S.card}>
+                  <SH>⚙️ Low Fund Alert Threshold</SH>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <input type="number" style={{...S.inp,maxWidth:180}} value={fundAlert} onChange={e=>setFundAlert(parseInt(e.target.value)||0)} placeholder="500"/>
+                    <span style={{fontSize:12,color:"#64748b"}}>Show alert when fund drops below this amount</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ═══ BACKUP ═══ */}
+          {tab==="backup" && isAdmin && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={S.barTitle}>💾 Backup & Restore</div></div>
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:14}}>
+                <div style={{...S.card,border:"1px solid #10b98140"}}>
+                  <SH style={{color:"#10b981"}}>📥 Export Excel</SH>
+                  <div style={{fontSize:12,color:"#94a3b8",marginBottom:14,lineHeight:1.7}}>Downloads a full .xlsx with 6 sheets: Members, Expenses, Fund, Advances, Attendance, Settlement.</div>
+                  <Btn onClick={exportExcel} c="green">📥 Download Excel — {SHORT[month-1]} {year}</Btn>
+                </div>
+                <div style={{...S.card,border:"1px solid #8b5cf640"}}>
+                  <SH style={{color:"#a78bfa"}}>📋 JSON Backup</SH>
+                  <div style={{fontSize:12,color:"#94a3b8",marginBottom:14,lineHeight:1.7}}>Lightweight backup. Export weekly, import to restore all data instantly.</div>
+                  <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                    <Btn onClick={exportJSON} c="purple">📤 Export JSON</Btn>
+                    <label style={{...S.roleBtn,background:"linear-gradient(135deg,#6d28d9,#5b21b6)",color:"#fff",border:"none",cursor:"pointer",padding:"10px 16px",borderRadius:10,fontWeight:700,fontSize:13}}>
+                      📥 Import JSON<input type="file" accept=".json" style={{display:"none"}} onChange={importJSON}/>
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <div style={S.card}>
+                <SH>Current Data Summary</SH>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10}}>
+                  {[
+                    {icon:"👥",label:"Total Members",val:members.length},
+                    {icon:"✅",label:"Active Now",val:activeMembers.length},
+                    {icon:"₹",label:"Expenses",val:expenses.length},
+                    {icon:"🏦",label:"Fund Deposits",val:fundTxns.length},
+                    {icon:"⟳",label:"Advances",val:advances.length},
+                    {icon:"📅",label:"Att. Days",val:Object.keys(attendance).length},
+                  ].map((s,i)=>(
+                    <div key={i} style={{background:"#0f1420",borderRadius:10,padding:14,textAlign:"center",border:"1px solid #1e2a45"}}>
+                      <div style={{fontSize:22}}>{s.icon}</div>
+                      <div style={{fontSize:22,fontWeight:800,color:"#f59e0b",marginTop:4,fontFamily:"'Sora',sans-serif"}}>{s.val}</div>
+                      <div style={{fontSize:11,color:"#64748b",marginTop:2}}>{s.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div style={{...S.card,fontSize:12,color:"#94a3b8",lineHeight:1.8}}>
+                <b style={{color:"#f59e0b"}}>📌 Backup Strategy:</b><br/>
+                ✅ Export JSON every week · 📊 Export Excel end of month · 💾 Save to Google Drive<br/>
+                ⚠️ Data lost if: browser clears site data · incognito mode · different device
+              </div>
+            </div>
+          )}
+
+          {/* ═══ DANGER ZONE ═══ */}
+          {tab==="danger" && isAdmin && (
+            <div style={{animation:"fadeUp 0.4s ease"}}>
+              <div style={S.bar}><div style={{...S.barTitle,color:"#ef4444"}}>⚠️ Danger Zone</div></div>
+              <div style={{...S.card,border:"1px solid #ef444440",background:"rgba(239,68,68,0.04)",marginBottom:14}}>
+                <div style={{fontSize:13,color:"#94a3b8",lineHeight:1.7}}>
+                  All actions below are <b style={{color:"#ef4444"}}>irreversible</b>. Each requires typing an exact phrase. <b>Download backup first!</b>
+                </div>
+                <button onClick={exportExcel} style={{marginTop:12,background:"linear-gradient(135deg,#f59e0b,#f97316)",color:"#080b12",border:"none",padding:"10px 18px",borderRadius:10,fontWeight:800,fontSize:13,cursor:"pointer"}}>📥 Download Excel Backup First</button>
+              </div>
+              <div style={{display:"grid",gap:12}}>
+                {[
+                  {label:`Reset ${SHORT[month-1]} Expenses`,desc:`Deletes all ${monthExp.length} entries for ${SHORT[month-1]} ${year}`,icon:"🧾",kw:"RESET EXPENSES",action:resetExpenses},
+                  {label:"Reset Mess Fund",desc:`Clears all ${fundTxns.length} deposits. Balance → ₹0`,icon:"🏦",kw:"RESET FUND",action:resetFund},
+                  {label:"Reset All Advances",desc:`Clears all ${advances.length} advances`,icon:"⟳",kw:"RESET ADVANCES",action:resetAdvances},
+                  {label:`Reset ${SHORT[month-1]} Attendance`,desc:`Clears all attendance for ${SHORT[month-1]} ${year}`,icon:"📅",kw:"RESET ATTENDANCE",action:resetAttendance},
+                  {label:"DELETE EVERYTHING",desc:"Wipes all data. Resets to 10 default members. Cannot be undone.",icon:"💣",kw:"DELETE EVERYTHING",action:resetEverything,nuclear:true},
+                ].map((item,i)=>(
+                  <div key={i} style={{...S.card,border:`1px solid ${item.nuclear?"#ef4444":"#ef444420"}`,background:item.nuclear?"rgba(239,68,68,0.08)":"rgba(239,68,68,0.03)"}}>
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}>
+                      <div style={{display:"flex",alignItems:"center",gap:12}}>
+                        <div style={{fontSize:26}}>{item.icon}</div>
+                        <div>
+                          <div style={{fontWeight:700,color:item.nuclear?"#ef4444":"#f1f5f9",fontSize:14}}>{item.label}</div>
+                          <div style={{fontSize:12,color:"#64748b",marginTop:2}}>{item.desc}</div>
+                        </div>
+                      </div>
+                      <button onClick={item.action}
+                        style={{background:item.nuclear?"#ef4444":"#ef444415",color:item.nuclear?"#fff":"#ef4444",border:`1px solid #ef444440`,padding:"8px 18px",borderRadius:10,fontWeight:700,fontSize:12,cursor:"pointer",whiteSpace:"nowrap"}}>
+                        {item.nuclear?"💣 Delete Everything":"Reset →"}
+                      </button>
+                    </div>
+                    <div style={{marginTop:10,fontSize:11,color:"#475569",background:"#0f1420",padding:"5px 10px",borderRadius:7,display:"inline-block"}}>
+                      Type: <b style={{color:"#ef4444",fontFamily:"monospace"}}>{item.kw}</b>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* ══════════ MODALS ══════════ */}
+
+        {/* Add Expense */}
+        {modal==="expense" && (
+          <ModalWrap title="➕ Add Expense" onClose={closeModal}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Source of payment:</div>
+            <div style={{display:"flex",gap:8,marginBottom:4}}>
+              {["fund","member"].map(s=>(
+                <button key={s} onClick={()=>setForm(f=>({...f,source:s}))} style={{flex:1,padding:"10px 8px",borderRadius:10,border:`2px solid ${form.source===s?(s==="fund"?"#10b981":"#8b5cf6"):"#1e2a45"}`,background:form.source===s?(s==="fund"?"#10b98115":"#8b5cf615"):"transparent",color:form.source===s?(s==="fund"?"#10b981":"#a78bfa"):"#64748b",cursor:"pointer",fontSize:12,fontWeight:600,transition:"all 0.2s"}}>
+                  {s==="fund"?"🏦 Mess Fund":"👤 Member Bought"}
+                </button>
+              ))}
+            </div>
+            {form.source==="fund" && <div style={{fontSize:11,color:"#10b981",background:"#10b98110",padding:"6px 10px",borderRadius:8,marginBottom:4}}>Balance: <b>{Rs(fundBalance)}</b></div>}
+            {form.source==="member" && <>
+              <FLbl>Paid by (member)</FLbl>
+              <select style={S.inp} value={form.paidBy||""} onChange={e=>setForm(f=>({...f,paidBy:e.target.value}))}>
+                <option value="">Select member…</option>
+                {activeMembers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </>}
+            <FLbl>Date</FLbl><input style={S.inp} type="date" value={form.date||""} onChange={e=>setForm(f=>({...f,date:e.target.value}))}/>
+            <FLbl>Category</FLbl>
+            <select style={S.inp} value={form.category||""} onChange={e=>setForm(f=>({...f,category:e.target.value}))}>
+              <option value="">Select category…</option>
+              {CATS.map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+            <FLbl>Description</FLbl><input style={S.inp} placeholder="e.g. Monthly ration from DMart" value={form.desc||""} onChange={e=>setForm(f=>({...f,desc:e.target.value}))}/>
+            <FLbl>Amount (₹)</FLbl><input style={S.inp} type="number" placeholder="0" value={form.amount||""} onChange={e=>setForm(f=>({...f,amount:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button onClick={addExpense} style={{...S.submitBtn,flex:1}}>Add Expense</button>
+              <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+            </div>
+          </ModalWrap>
+        )}
+
+        {/* Add Fund */}
+        {modal==="fund" && (
+          <ModalWrap title="🏦 Add Fund Deposit" onClose={closeModal}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Record money given directly to you by a member.</div>
+            <FLbl>Member</FLbl>
+            <select style={S.inp} value={form.memberId||""} onChange={e=>setForm(f=>({...f,memberId:e.target.value}))}>
+              <option value="">Select member…</option>
+              {activeMembers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            <FLbl>Amount (₹)</FLbl><input style={S.inp} type="number" placeholder="0" value={form.amount||""} onChange={e=>setForm(f=>({...f,amount:e.target.value}))}/>
+            <FLbl>Note</FLbl><input style={S.inp} placeholder="e.g. June advance" value={form.note||""} onChange={e=>setForm(f=>({...f,note:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button onClick={addFund} style={{...S.submitBtn,flex:1,background:"linear-gradient(135deg,#10b981,#059669)"}}>Add to Fund</button>
+              <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+            </div>
+          </ModalWrap>
+        )}
+
+        {/* Add Advance */}
+        {modal==="advance" && (
+          <ModalWrap title="⟳ Record Member Purchase" onClose={closeModal}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Member bought mess items from their own pocket.</div>
+            <FLbl>Member</FLbl>
+            <select style={S.inp} value={form.memberId||""} onChange={e=>setForm(f=>({...f,memberId:e.target.value}))}>
+              <option value="">Select member…</option>
+              {activeMembers.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+            <FLbl>Amount (₹)</FLbl><input style={S.inp} type="number" placeholder="0" value={form.amount||""} onChange={e=>setForm(f=>({...f,amount:e.target.value}))}/>
+            <FLbl>What did they buy?</FLbl><input style={S.inp} placeholder="e.g. Vegetables from market" value={form.note||""} onChange={e=>setForm(f=>({...f,note:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button onClick={addAdvance} style={{...S.submitBtn,flex:1,background:"linear-gradient(135deg,#8b5cf6,#7c3aed)"}}>Record Purchase</button>
+              <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+            </div>
+          </ModalWrap>
+        )}
+
+        {/* Phone number modal */}
+        {modal && modal.startsWith("phone_") && (() => {
+          const mid = modal.replace("phone_","");
+          const m   = members.find(x=>x.id===mid);
+          let ph    = m?.phone||"";
+          return (
+            <ModalWrap title={`📱 Phone — ${m?.name}`} onClose={closeModal}>
+              <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Used for direct WhatsApp links in Notify tab.</div>
+              <FLbl>Phone Number (10 digits)</FLbl>
+              <input style={S.inp} type="tel" placeholder="9876543210" defaultValue={m?.phone||""}
+                onChange={e=>{ ph=e.target.value; }}/>
+              <div style={{display:"flex",gap:8,marginTop:18}}>
+                <button onClick={()=>{updatePhone(mid,ph);closeModal();}} style={{...S.submitBtn,flex:1}}>Save Phone</button>
+                <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+              </div>
+            </ModalWrap>
+          );
+        })()}
+
+        {/* ── PETTY CASH MODAL ── */}
+        {modal==="petty"&&(
+          <ModalWrap title="💸 Log Petty Cash" onClose={closeModal}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Track manager's personal cash spent on mess items, separate from the mess fund.</div>
+            <FLbl>Type</FLbl>
+            <div style={{display:"flex",gap:8}}>
+              {["expense","income"].map(t=>(
+                <button key={t} onClick={()=>setForm(f=>({...f,pettyType:t}))} style={{flex:1,padding:"9px",borderRadius:10,border:`2px solid ${form.pettyType===t?"#8b5cf6":"#1e2a45"}`,background:form.pettyType===t?"rgba(139,92,246,0.12)":"transparent",color:form.pettyType===t?"#a78bfa":"#64748b",cursor:"pointer",fontSize:12,fontWeight:600}}>
+                  {t==="expense"?"💸 Cash Out":"💰 Cash In"}
+                </button>
+              ))}
+            </div>
+            <FLbl>Description</FLbl>
+            <input style={S.inp} placeholder="e.g. Bought extra oil from pocket" value={form.desc||""} onChange={e=>setForm(f=>({...f,desc:e.target.value}))}/>
+            <FLbl>Amount (₹)</FLbl>
+            <input style={S.inp} type="number" placeholder="0" value={form.amount||""} onChange={e=>setForm(f=>({...f,amount:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button onClick={addPetty} style={{...S.submitBtn,flex:1,background:"linear-gradient(135deg,#8b5cf6,#7c3aed)"}}>Log Petty Cash</button>
+              <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+            </div>
+          </ModalWrap>
+        )}
+
+        {/* ── EXPENSE REQUEST MODAL ── */}
+        {modal==="request"&&(
+          <ModalWrap title="📤 Submit Expense Request" onClose={closeModal}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:8}}>Submit a request for something you bought for the mess. Manager will review and approve.</div>
+            <FLbl>Your Name</FLbl>
+            <select style={S.inp} value={form.submittedBy||""} onChange={e=>setForm(f=>({...f,submittedBy:e.target.value}))}>
+              <option value="">Select your name…</option>
+              {activeMembers.map(m=><option key={m.id} value={m.name}>{m.name}</option>)}
+            </select>
+            <FLbl>Category</FLbl>
+            <select style={S.inp} value={form.category||""} onChange={e=>setForm(f=>({...f,category:e.target.value}))}>
+              <option value="">Select category…</option>{CATS.map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+            <FLbl>Description</FLbl>
+            <input style={S.inp} placeholder="What did you buy?" value={form.desc||""} onChange={e=>setForm(f=>({...f,desc:e.target.value}))}/>
+            <FLbl>Amount (₹)</FLbl>
+            <input style={S.inp} type="number" placeholder="0" value={form.amount||""} onChange={e=>setForm(f=>({...f,amount:e.target.value}))}/>
+            <div style={{display:"flex",gap:8,marginTop:18}}>
+              <button onClick={submitExpenseRequest} style={{...S.submitBtn,flex:1,background:"linear-gradient(135deg,#8b5cf6,#7c3aed)"}}>Submit Request</button>
+              <button onClick={closeModal} style={S.cancelBtn}>Cancel</button>
+            </div>
+          </ModalWrap>
+        )}
+
+        {/* ── MEMBER HISTORY MODAL ── */}
+        {histMember&&(()=>{
+          const m=histMember;
+          const allMonths=[];
+          for(let y=CY;y>=CY-1;y--){
+            for(let mo=12;mo>=1;mo--){
+              if(y===CY&&mo>CM) continue;
+              if(!isMemberActive(m,y,mo)) continue;
+              const mExp=expenses.filter(e=>{ const d=new Date(e.date); return d.getMonth()+1===mo&&d.getFullYear()===y; });
+              const mFund=fundTxns.filter(t=>{ const d=new Date(t.date); return d.getMonth()+1===mo&&d.getFullYear()===y&&t.memberId===m.id; });
+              const mAdv=advances.filter(a=>{ const d=new Date(a.date); return d.getMonth()+1===mo&&d.getFullYear()===y&&a.memberId===m.id; });
+              const mDays=monthDays; // rough
+              const mBill=mExp.reduce((s,e)=>s+e.amount,0);
+              const mMeals=[...Array(new Date(y,mo,0).getDate())].filter((_,i)=>{
+                const d=`${y}-${String(mo).padStart(2,'0')}-${String(i+1).padStart(2,'0')}`;
+                return attendance[d]?.[m.id]===true;
+              }).length;
+              const mPerMeal=mBill&&mMeals?mBill/mMeals:0;
+              const dep=mFund.reduce((s,t)=>s+t.amount,0);
+              const adv=mAdv.reduce((s,a)=>s+a.amount,0);
+              const due=mMeals*mPerMeal;
+              allMonths.push({y,mo,meals:mMeals,due,dep,adv});
+            }
+          }
+          return (
+            <ModalWrap title={`📋 ${m.name} — History`} onClose={()=>setHistMember(null)}>
+              <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16}}>
+                <Av name={m.name} size={44}/>
+                <div>
+                  <div style={{fontWeight:800,color:"#f1f5f9",fontSize:15}}>{m.name}</div>
+                  <div style={{fontSize:11,color:"#64748b"}}>Joined {SHORT[(m.joinedMonth||1)-1]} {m.joinedYear}</div>
+                  {m.phone&&<div style={{fontSize:11,color:"#64748b"}}>📱 {m.phone}</div>}
+                </div>
+              </div>
+              <div style={{maxHeight:320,overflowY:"auto"}}>
+                {allMonths.map(({y,mo,meals,due,dep,adv})=>(
+                  <div key={`${y}-${mo}`} style={{display:"flex",alignItems:"center",gap:10,padding:"10px 8px",borderRadius:8,marginBottom:4,background:"#111520"}}>
+                    <div style={{minWidth:60,fontSize:11,color:"#64748b",fontWeight:700}}>{SHORT[mo-1]} {y}</div>
+                    <div style={{flex:1}}>
+                      <div style={{fontSize:12,color:"#e2e8f0"}}>{meals} meals · Due {Rs(due.toFixed(0))}</div>
+                      <div style={{fontSize:10,color:"#64748b"}}>Fund: {Rs(dep.toFixed(0))} · Adv: {Rs(adv.toFixed(0))}</div>
+                    </div>
+                    <div style={{fontSize:12,fontWeight:700,color:(dep+adv)>=due?"#10b981":"#ef4444"}}>
+                      {(dep+adv)>=due?`+${Rs(((dep+adv)-due).toFixed(0))}`:`-${Rs((due-(dep+adv)).toFixed(0))}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </ModalWrap>
+          );
+        })()}
+
+        {/* ── CONFIRM DIALOG ── */}
+        {confirm && (
+          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.85)",backdropFilter:"blur(8px)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",padding:20,animation:"fadeIn 0.2s ease"}}
+            onClick={()=>{setConfirm(null);setConfirmTxt("");}}>
+            <div style={{background:"#111827",border:`2px solid ${confirm.danger?"rgba(239,68,68,0.4)":"#1e2a45"}`,borderRadius:20,padding:28,width:"100%",maxWidth:400,animation:"slideUp 0.25s ease"}} onClick={e=>e.stopPropagation()}>
+              <div style={{fontSize:36,textAlign:"center",marginBottom:14}}>{confirm.danger?"⚠️":"❓"}</div>
+              <div style={{fontSize:16,fontWeight:800,color:"#f1f5f9",textAlign:"center",marginBottom:6,fontFamily:"'Sora',sans-serif"}}>{confirm.label}</div>
+              {confirm.sub && <div style={{fontSize:12,color:"#6b7280",textAlign:"center",marginBottom:14,lineHeight:1.6}}>{confirm.sub}</div>}
+              {needsTyping ? (
+                <div style={{marginTop:16}}>
+                  <div style={{fontSize:12,color:"#9ca3af",textAlign:"center",marginBottom:8}}>
+                    Type <b style={{color:"#ef4444",fontFamily:"monospace",fontSize:13}}>{confirm.keyword}</b> to confirm
+                  </div>
+                  <input autoFocus
+                    style={{...S.inp,textAlign:"center",borderColor:confirmTxt&&confirmReady?"#10b981":"rgba(239,68,68,0.4)"}}
+                    placeholder={`Type: ${confirm.keyword}`}
+                    value={confirmTxt}
+                    onChange={e=>setConfirmTxt(e.target.value)}
+                    onKeyDown={e=>e.key==="Enter"&&confirmReady&&runConfirm()}
+                  />
+                </div>
+              ) : (
+                <div style={{fontSize:13,color:"#64748b",textAlign:"center",marginTop:8}}>This action cannot be undone.</div>
+              )}
+              <div style={{display:"flex",gap:10,marginTop:20}}>
+                <button onClick={()=>{setConfirm(null);setConfirmTxt("");}} style={{flex:1,padding:"11px",background:"#1e2a45",color:"#94a3b8",border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:"pointer"}}>Cancel</button>
+                <button onClick={runConfirm} disabled={!confirmReady}
+                  style={{flex:1,padding:"11px",background:confirmReady?"linear-gradient(135deg,#ef4444,#dc2626)":"#374151",color:confirmReady?"#fff":"#6b7280",border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:confirmReady?"pointer":"not-allowed",transition:"all 0.2s"}}>
+                  {needsTyping&&!confirmReady?"Type to confirm":"✓ Confirm"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── PIN MODAL ── */}
+        {showPin && (
+          <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.9)",backdropFilter:"blur(12px)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",animation:"fadeIn 0.2s ease"}}>
+            <div style={{background:"#111827",border:"1px solid #1e2a45",borderRadius:20,padding:32,width:"100%",maxWidth:320,textAlign:"center",animation:"slideUp 0.3s ease"}}>
+              <div style={{fontSize:40,marginBottom:12}}>🔐</div>
+              <div style={{fontSize:18,fontWeight:800,fontFamily:"'Sora',sans-serif",color:"#f1f5f9",marginBottom:4}}>Admin PIN</div>
+              <div style={{fontSize:12,color:"#64748b",marginBottom:20}}>Enter your 4-digit PIN to unlock admin mode</div>
+              <input autoFocus type="password" maxLength={4}
+                style={{...S.inp,textAlign:"center",fontSize:24,letterSpacing:"8px",animation:pinError?"shake 0.4s ease":"none",borderColor:pinError?"#ef4444":"#1e2a45"}}
+                value={pinInput} onChange={e=>setPinInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&tryPin()} placeholder="••••"/>
+              {pinError && <div style={{fontSize:12,color:"#ef4444",marginTop:8}}>Wrong PIN. Try again.</div>}
+              <div style={{display:"flex",gap:8,marginTop:16}}>
+                <button onClick={()=>{setShowPin(false);setPinInput("");setPinError(false);}} style={{flex:1,padding:"11px",background:"#1e2a45",color:"#94a3b8",border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:"pointer"}}>Cancel</button>
+                <button onClick={tryPin} style={{flex:1,padding:"11px",background:"linear-gradient(135deg,#f59e0b,#f97316)",color:"#080b12",border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:"pointer"}}>Unlock →</button>
+              </div>
+              <div style={{fontSize:10,color:"#334155",marginTop:12}}>Default PIN: 1234 · Change ADMIN_PIN in code</div>
+            </div>
+          </div>
+        )}
+
+        {/* TOAST */}
+        {toast && (
+          <div style={{position:"fixed",bottom:24,right:24,background:toast.type==="error"?"#ef4444":"#10b981",color:"#fff",fontWeight:700,fontSize:13,padding:"13px 24px",borderRadius:12,zIndex:400,boxShadow:"0 8px 32px rgba(0,0,0,0.4)",animation:"slideUp 0.3s ease"}}>
+            {toast.msg}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ─── MINI COMPONENTS ─────────────────────────────────────────────────────── */
+function Av({name,size=36}){
+  return <div style={{width:size,height:size,borderRadius:"50%",background:avatarBg(name),display:"flex",alignItems:"center",justifyContent:"center",fontSize:size*0.35,fontWeight:800,color:"#080b12",flexShrink:0,boxShadow:`0 2px 8px ${avatarBg(name)}44`}}>{initials(name)}</div>;
+}
+function SH({children,right}){
+  return <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+    <div style={{fontSize:11,fontWeight:700,color:"#64748b",textTransform:"uppercase",letterSpacing:"1.5px"}}>{children}</div>
+    {right&&<div>{right}</div>}
+  </div>;
+}
+function Emp({text}){
+  return <div style={{textAlign:"center",padding:"28px 0",color:"#475569",fontSize:13}}><div style={{fontSize:24,marginBottom:8}}>🍽️</div>{text}</div>;
+}
+function FLbl({children}){
+  return <div style={{fontSize:11,color:"#64748b",textTransform:"uppercase",letterSpacing:"1px",marginTop:14,marginBottom:6}}>{children}</div>;
+}
+function ModalWrap({title,onClose,children}){
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.8)",backdropFilter:"blur(8px)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:20,animation:"fadeIn 0.2s ease"}} onClick={onClose}>
+      <div style={{background:"#111827",border:"1px solid #1e2a45",borderRadius:20,padding:28,width:"100%",maxWidth:440,maxHeight:"92vh",overflowY:"auto",animation:"slideUp 0.25s ease"}} onClick={e=>e.stopPropagation()}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <div style={{fontSize:18,fontWeight:800,color:"#f1f5f9",fontFamily:"'Sora',sans-serif"}}>{title}</div>
+          <button onClick={onClose} style={{background:"none",border:"none",color:"#64748b",fontSize:20,cursor:"pointer"}}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+function Btn({children,onClick,c="amber",style}){
+  const vs={amber:{background:"linear-gradient(135deg,#f59e0b,#f97316)",color:"#080b12"},green:{background:"linear-gradient(135deg,#10b981,#059669)",color:"#fff"},red:{background:"linear-gradient(135deg,#ef4444,#dc2626)",color:"#fff"},purple:{background:"linear-gradient(135deg,#8b5cf6,#7c3aed)",color:"#fff"},"red-ghost":{background:"rgba(239,68,68,0.1)",color:"#ef4444",border:"1px solid rgba(239,68,68,0.25)"}};
+  return <button className="btn-hover" onClick={onClick} style={{border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:"pointer",padding:"10px 18px",display:"inline-flex",alignItems:"center",gap:7,whiteSpace:"nowrap",...(vs[c]||vs.amber),...style}}>{children}</button>;
+}
+
+/* ─── STYLES ──────────────────────────────────────────────────────────────── */
+const S = {
+  root:{minHeight:"100vh",fontFamily:"'DM Sans',sans-serif",background:"#080b12",color:"#e2e8f0",position:"relative",overflowX:"hidden"},
+  bg:{position:"fixed",inset:0,background:"radial-gradient(ellipse at 15% 20%,#141830,#080b12 50%),radial-gradient(ellipse at 85% 80%,#0a1a10,transparent 60%)",zIndex:0,pointerEvents:"none"},
+  glow1:{position:"fixed",top:-200,left:-200,width:600,height:600,borderRadius:"50%",background:"radial-gradient(circle,#f59e0b0a,transparent 65%)",pointerEvents:"none",zIndex:0},
+  glow2:{position:"fixed",bottom:-200,right:-200,width:600,height:600,borderRadius:"50%",background:"radial-gradient(circle,#10b9810a,transparent 65%)",pointerEvents:"none",zIndex:0},
+  glow3:{position:"fixed",top:"40%",right:"10%",width:300,height:300,borderRadius:"50%",background:"radial-gradient(circle,#8b5cf608,transparent 70%)",pointerEvents:"none",zIndex:0},
+  header:{position:"relative",zIndex:10,background:"rgba(8,11,18,0.92)",backdropFilter:"blur(20px)",borderBottom:"1px solid rgba(255,255,255,0.05)",padding:"0 20px"},
+  hInner:{maxWidth:1200,margin:"0 auto",display:"flex",alignItems:"center",justifyContent:"space-between",padding:"14px 0",flexWrap:"wrap",gap:10},
+  brand:{display:"flex",alignItems:"center",gap:12},
+  brandIconWrap:{width:40,height:40,borderRadius:12,background:"linear-gradient(135deg,#f59e0b22,#f9731622)",border:"1px solid #f59e0b30",display:"flex",alignItems:"center",justifyContent:"center"},
+  brandName:{fontSize:20,fontWeight:900,letterSpacing:"-0.5px",color:"#f1f5f9",fontFamily:"'Sora',sans-serif"},
+  brandSub:{fontSize:10,color:"#64748b",letterSpacing:"0.5px",marginTop:1},
+  pill:{display:"flex",alignItems:"center",gap:7,background:"rgba(15,20,32,0.8)",border:"1px solid #1e2a45",borderRadius:99,padding:"6px 14px",fontSize:12},
+  sel:{background:"#0f1420",border:"1px solid #1e2a45",color:"#e2e8f0",padding:"8px 12px",borderRadius:8,fontSize:12,cursor:"pointer",outline:"none"},
+  roleBtn:{background:"rgba(30,42,69,0.8)",color:"#94a3b8",border:"1px solid #1e2a45",padding:"8px 14px",borderRadius:10,fontWeight:700,fontSize:12,cursor:"pointer"},
+  viewBanner:{background:"rgba(59,130,246,0.08)",borderTop:"1px solid #3b82f620",textAlign:"center",padding:"6px",fontSize:11,color:"#3b82f6"},
+  nav:{position:"relative",zIndex:10,background:"rgba(8,11,18,0.7)",backdropFilter:"blur(8px)",borderBottom:"1px solid rgba(255,255,255,0.04)"},
+  navInner:{maxWidth:1200,margin:"0 auto",display:"flex",padding:"0 16px",overflowX:"auto"},
+  navBtn:{position:"relative",display:"flex",alignItems:"center",gap:6,padding:"13px 16px",border:"none",background:"transparent",color:"#64748b",cursor:"pointer",fontSize:12,fontWeight:500,whiteSpace:"nowrap",transition:"color 0.2s"},
+  navActive:{color:"#f59e0b",fontWeight:700},
+  navLine:{position:"absolute",bottom:0,left:0,right:0,height:2,background:"linear-gradient(90deg,#f59e0b,#f97316)",borderRadius:"2px 2px 0 0"},
+  main:{position:"relative",zIndex:5,maxWidth:1200,margin:"0 auto",padding:"24px 16px"},
+  kpiGrid:{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))",gap:12,marginBottom:16},
+  kpi:{background:"rgba(17,24,40,0.85)",backdropFilter:"blur(12px)",borderRadius:16,padding:20,border:"1px solid rgba(255,255,255,0.06)",boxShadow:"0 4px 20px rgba(0,0,0,0.3)"},
+  twoCol:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:14},
+  card:{background:"rgba(17,24,40,0.85)",backdropFilter:"blur(12px)",borderRadius:16,padding:20,border:"1px solid rgba(255,255,255,0.06)",boxShadow:"0 4px 20px rgba(0,0,0,0.3)",marginBottom:14},
+  bar:{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:14,flexWrap:"wrap",gap:8},
+  barTitle:{fontSize:16,fontWeight:800,color:"#f1f5f9",fontFamily:"'Sora',sans-serif"},
+  tbl:{width:"100%",borderCollapse:"collapse"},
+  th:{textAlign:"left",padding:"10px 10px",fontSize:10,color:"#475569",textTransform:"uppercase",letterSpacing:"1px",borderBottom:"1px solid rgba(255,255,255,0.05)",whiteSpace:"nowrap"},
+  td:{padding:"12px 10px",fontSize:12,color:"#cbd5e1",borderBottom:"1px solid rgba(255,255,255,0.03)",verticalAlign:"middle"},
+  tr:{transition:"background 0.15s"},
+  badge:{padding:"3px 9px",borderRadius:99,fontSize:11,fontWeight:700,whiteSpace:"nowrap"},
+  delBtn:{background:"rgba(239,68,68,0.12)",color:"#ef4444",border:"1px solid rgba(239,68,68,0.25)",width:26,height:26,borderRadius:"50%",cursor:"pointer",fontSize:11,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0},
+  mCard:{background:"rgba(17,24,40,0.85)",borderRadius:14,padding:18,border:"1px solid rgba(255,255,255,0.06)",display:"flex",flexDirection:"column",alignItems:"center",gap:8,position:"relative",boxShadow:"0 4px 20px rgba(0,0,0,0.3)"},
+  advRow:{display:"flex",alignItems:"center",gap:10},
+  inp:{width:"100%",background:"#0a0f1e",border:"1px solid #1e2a45",color:"#e2e8f0",padding:"11px 14px",borderRadius:10,fontSize:13,boxSizing:"border-box",outline:"none",transition:"border-color 0.2s"},
+  submitBtn:{padding:"12px",background:"linear-gradient(135deg,#f59e0b,#f97316)",color:"#080b12",border:"none",borderRadius:10,fontWeight:800,fontSize:14,cursor:"pointer"},
+  cancelBtn:{padding:"12px 18px",background:"#1e2a45",color:"#94a3b8",border:"none",borderRadius:10,fontWeight:700,fontSize:13,cursor:"pointer"},
+};
